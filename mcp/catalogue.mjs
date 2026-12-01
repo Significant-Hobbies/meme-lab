@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { browseCatalogue, catalogueViews } from '../src/catalogue-model.mjs';
+import { templateFor } from '../worker/src/meme-templates.mjs';
 
 const origin = 'https://memes.significanthobbies.com';
 const catalogueUrl = new URL('../worker/public/catalogue-v2.json', import.meta.url);
@@ -69,6 +70,13 @@ export async function readCatalogue() {
         total: matches.length,
         next_offset: end < matches.length ? end : null,
       };
+    },
+
+    captionTemplate(id) {
+      const record = byId.get(canonicalById.get(id));
+      if (!record) return null;
+      const profile = templateFor(record);
+      return profile ? { record, profile } : null;
     },
 
     reference(id) {

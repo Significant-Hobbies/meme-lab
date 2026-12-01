@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { taxonomy } from '../src/catalogue-model.mjs';
+import { validateComposition } from '../worker/src/caption-core.mjs';
 import { maxPageSize, readCatalogue } from './catalogue.mjs';
 
 const catalogue = await readCatalogue();
@@ -59,6 +60,46 @@ server.registerTool('meme_lab_get_reference', {
 }, ({ id }) => {
   const match = catalogue.reference(id);
   return match ? result(match) : unavailable('Reference is unavailable in this public catalogue snapshot.');
+});
+
+server.registerTool('meme_lab_prepare_caption_layout', {
+  description: 'Inspect a reference’s verified caption regions or prepare its Studio layout from text you supply. Returns region limits, reference rights, and caption placement.',
+  inputSchema: z.strictObject({
+    id: slug,
+    captions: z.array(z.strictObject({
+      id: slug,
+      text: z.string().trim().min(1).max(280),
+    })).min(1).max(8).optional(),
+  }),
+  annotations: readOnly,
+}, ({ id, captions }) => {
+  const template = catalogue.captionTemplate(id);
+  if (!template) return unavailable('Choose a reference with an inspected caption template.');
+
+  const { record, profile } = template;
+  const { snapshot, item } = catalogue.reference(id);
+  const layout = {
+    snapshot,
+    reference: {
+      id: item.id,
+      requested_id: item.requested_id,
+      url: item.reference_url,
+      rights: item.rights,
+    },
+    template: {
+      id: profile.id,
+      name: profile.name,
+      aspect: profile.aspect,
+      regions: profile.regions,
+    },
+  };
+  if (captions === undefined) return result(layout);
+  try {
+    const draft = validateComposition({ decision: 'compose', captions }, record, profile);
+    return result({ ...layout, draft });
+  } catch (error) {
+    return unavailable(error instanceof Error ? error.message : 'Check the caption regions and try again.');
+  }
 });
 
 await server.connect(new StdioServerTransport());
