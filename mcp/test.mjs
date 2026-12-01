@@ -16,7 +16,7 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
 
   const tools = await client.listTools();
   assert.deepEqual(tools.tools.map(({ name }) => name).sort(), [
-    'meme_lab_get_reference', 'meme_lab_list_filters', 'meme_lab_search',
+    'meme_lab_get_reference', 'meme_lab_list_filters', 'meme_lab_prepare_caption_layout', 'meme_lab_search',
   ]);
   assert(tools.tools.every(({ annotations }) =>
     annotations.readOnlyHint === true && annotations.openWorldHint === false,
@@ -62,7 +62,40 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
   assert.match(licensed.structuredContent.item.source.url, /^https:\/\//);
   assert.match(licensed.structuredContent.item.rights.license_url, /^https:\/\//);
 
+  const inspection = await client.callTool({
+    name: 'meme_lab_prepare_caption_layout', arguments: { id: 'drakeposting' },
+  });
+  assert.equal(inspection.structuredContent.reference.id, 'drake-preference');
+  assert.equal(inspection.structuredContent.reference.requested_id, 'drakeposting');
+  assert.equal(inspection.structuredContent.reference.rights.state, 'not_established');
+  assert.deepEqual(
+    inspection.structuredContent.template.regions.map(({ id }) => id),
+    ['rejected', 'preferred'],
+  );
+
+  const prepared = await client.callTool({
+    name: 'meme_lab_prepare_caption_layout',
+    arguments: {
+      id: 'grus-plan',
+      captions: [
+        { id: 'goal', text: 'Read before bed' },
+        { id: 'plan', text: 'Put the book by my pillow' },
+        { id: 'backfire', text: 'Fall asleep first' },
+      ],
+    },
+  });
+  const draft = prepared.structuredContent.draft;
+  assert.equal(draft.placement, 'template');
+  assert.equal(draft.candidate_id, 'grus-plan');
+  assert.equal(draft.layers.find(({ id }) => id === 'realization').text, 'Fall asleep first');
+  assert.deepEqual(draft.layers[0].box, [0.285, 0.11, 0.185, 0.34]);
+
   for (const [name, args] of [
+    ['meme_lab_prepare_caption_layout', { id: 'same-picture' }],
+    ['meme_lab_prepare_caption_layout', {
+      id: 'drake-preference',
+      captions: [{ id: 'rejected', text: 'x'.repeat(65) }, { id: 'preferred', text: 'Short' }],
+    }],
     ['meme_lab_search', { limit: 21 }],
     ['meme_lab_search', { collection: 'no-such-collection' }],
     ['meme_lab_get_reference', { id: 'gif-46zrxz8ljkwmwwrqr7' }],

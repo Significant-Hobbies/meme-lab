@@ -1,4 +1,4 @@
-# Meme Lab catalogue MCP
+# Meme Lab MCP
 
 The local stdio server reads the same checked-in catalogue snapshot as Meme
 Lab's web gallery. Search supports the gallery's filters and sort order. It
@@ -6,8 +6,10 @@ returns at most 20 references at a time. Use the returned offset for the next
 page. Reference lookup resolves aliases and includes available provenance and
 rights information. A source-preview entry has no established reuse rights.
 
-The three tools cover public catalogue discovery. Recommendations, feedback,
-caption generation, and media export remain in the app.
+For an inspected Studio template, `meme_lab_prepare_caption_layout` lists the
+caption roles and limits. Supply text for each editable role to get a draft
+using the Studio's placement rules. The result includes the public reference
+and its reuse-rights status.
 
 Use Node.js 22 or newer. Install the pinned workspace dependencies with
 `pnpm install --frozen-lockfile`, then configure the MCP client's command as
