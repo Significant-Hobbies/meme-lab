@@ -11,6 +11,11 @@ caption roles and limits. Supply text for each editable role to get a draft
 using the Studio's placement rules. The result includes the public reference
 and its reuse-rights status.
 
+`meme_lab_export_selection_prompt` prepares the same prompt as the local
+app's export action. It takes the situation or conversation you provide and
+returns the prompt, candidate response schema, and version fingerprints.
+The local process builds the export in memory.
+
 Use Node.js 22 or newer. Install the pinned workspace dependencies with
 `pnpm install --frozen-lockfile`, then configure the MCP client's command as
 `node /absolute/path/to/meme-lab/mcp/index.mjs`. The server uses standard input

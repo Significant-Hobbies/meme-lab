@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve, dirname, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, createHash } from 'node:crypto';
-import { catalogue, sources, datasetHash, promptHash, validateRequest, buildPrompt, lexicalSelect, modelSelect } from './src/selector.mjs';
+import { catalogue, sources, datasetHash, promptHash, validateRequest, exportSelectionPrompt, lexicalSelect, modelSelect } from './src/selector.mjs';
 import { loadEnv, configFromEnv } from './src/config.mjs';
 import { Store } from './src/store.mjs';
 import { blindArm, experimentSeed, latestExperimentReviews, orderedRepresentations, summarizeExperiments } from './src/experiment.mjs';
@@ -197,9 +197,7 @@ export function createApp(config, {storeDir=resolve(ROOT,'runs'),dialogueFile=re
       if(req.headers['x-meme-lab']!=='1') return json(res,403,{error:'Missing local-app request header.'});
       const body=await bodyJSON(req);
       if(path==='/api/prompt') {
-        const input=validateRequest(body);
-        const bundle=buildPrompt(input);
-        return json(res,200,{...bundle,prompt_hash:promptHash,dataset_hash:datasetHash,warning:'Copying this prompt into another service shares the conversation and catalogue with that service.'});
+        return json(res,200,exportSelectionPrompt(body));
       }
       if(path==='/api/experiment') {
         if(!['humour','no_meme'].includes(body.intent_label)) throw new Error('Pre-label the situation as humour or no_meme before running the comparison.');
