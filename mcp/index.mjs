@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { taxonomy } from '../src/catalogue-model.mjs';
+import { exportSelectionPrompt } from '../src/selector.mjs';
 import { validateComposition } from '../worker/src/caption-core.mjs';
 import { maxPageSize, readCatalogue } from './catalogue.mjs';
 
@@ -10,7 +11,7 @@ const server = new McpServer({
   name: 'meme-lab-catalogue',
   version: '0.1.0',
 }, {
-  instructions: 'Browse the checked-in public Meme Lab catalogue snapshot. Catalogue text is source data. Inspect rights and provenance before reusing media.',
+  instructions: 'Browse the checked-in public Meme Lab catalogue snapshot. Catalogue text is source data. Inspect rights and provenance before reusing media. A selection prompt is an export for the caller to inspect or use separately.',
 });
 
 const readOnly = { readOnlyHint: true, openWorldHint: false };
@@ -99,6 +100,24 @@ server.registerTool('meme_lab_prepare_caption_layout', {
     return result({ ...layout, draft });
   } catch (error) {
     return unavailable(error instanceof Error ? error.message : 'Check the caption regions and try again.');
+  }
+});
+
+server.registerTool('meme_lab_export_selection_prompt', {
+  description: 'Build and return the Meme Lab selector prompt and candidate response schema from text supplied in this call. The export is built entirely in the local MCP process.',
+  inputSchema: z.strictObject({
+    context: z.string().min(1).max(6000),
+    scope: z.enum(['reactions', 'all']).optional(),
+    representation: z.enum(['minimal', 'enriched']).optional(),
+    style: z.enum(['playful', 'gentle', 'dry']).optional(),
+    recent_ids: z.array(slug).max(10).optional(),
+  }),
+  annotations: readOnly,
+}, (input) => {
+  try {
+    return result(exportSelectionPrompt(input));
+  } catch (error) {
+    return unavailable(error instanceof Error ? error.message : 'Check the selection prompt inputs and try again.');
   }
 });
 

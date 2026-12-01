@@ -48,6 +48,15 @@ export function buildPrompt(request) {
   return {messages: [{role: 'system', content: systemPrompt}, {role: 'user', content: user}], schema};
 }
 
+export function exportSelectionPrompt(body) {
+  return {
+    ...buildPrompt(validateRequest(body)),
+    prompt_hash: promptHash,
+    dataset_hash: datasetHash,
+    warning: 'Copying this prompt into another service shares the conversation and catalogue with that service.',
+  };
+}
+
 const stop = new Set('a an and are as at be been but by can could did do does doing for from had has have he her here him his how i if in into is it its just me my no not of on one or our out she so some than that the their them then there these they this to too us was we were what when which who why will with would you your'.split(' '));
 const tokens = text => (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter(t => t.length > 1 && !stop.has(t));
 
