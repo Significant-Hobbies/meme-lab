@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFile, rm, stat } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -19,11 +22,15 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
   const tools = await client.listTools();
   assert.deepEqual(tools.tools.map(({ name }) => name).sort(), [
     'meme_lab_export_selection_prompt', 'meme_lab_get_reference', 'meme_lab_list_filters',
-    'meme_lab_prepare_caption_layout', 'meme_lab_render_caption_png',
+    'meme_lab_prepare_caption_layout', 'meme_lab_render_caption_clip', 'meme_lab_render_caption_png',
     'meme_lab_search', 'meme_lab_select_references_locally',
     'meme_lab_validate_selection_response',
   ]);
-  assert(tools.tools.every(({ annotations }) =>
+  const clipTool = tools.tools.find(({ name }) => name === 'meme_lab_render_caption_clip');
+  assert.deepEqual(clipTool.annotations, {
+    readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true,
+  });
+  assert(tools.tools.filter((tool) => tool !== clipTool).every(({ annotations }) =>
     annotations.readOnlyHint === true && annotations.openWorldHint === false,
   ));
 
@@ -182,6 +189,12 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
     ['meme_lab_search', { collection: 'no-such-collection' }],
     ['meme_lab_get_reference', { id: 'gif-46zrxz8ljkwmwwrqr7' }],
     ['meme_lab_get_reference', { id: '../../private' }],
+    ['meme_lab_render_caption_clip', { id: 'drake-preference', caption: 'An image' }],
+    ['meme_lab_render_caption_clip', { id: '../../private', caption: 'A clip' }],
+    ['meme_lab_render_caption_clip', { id: 'clip-spring-small-delight', caption: 'a'.repeat(141) }],
+    ['meme_lab_render_caption_clip', {
+      id: 'clip-spring-small-delight', caption: 'A clip', source_url: 'https://example.com/clip.mp4',
+    }],
   ]) {
     const toolResult = await client.callTool({ name, arguments: args });
     assert.equal(toolResult.isError, true);
@@ -220,4 +233,46 @@ test('renders Studio layers at the original resolution through stdio', {
   assert.equal(aspect.isError, true);
   assert.match(aspect.content[0].text, /aspect ratio/);
   assert(aspect.content.every(part => part.type !== 'image'));
+});
+
+test('exports a Studio reaction clip and its attribution through stdio', {
+  skip: !process.env.MEME_LAB_TEST_CHROMIUM,
+}, async (t) => {
+  const client = new Client({ name: 'meme-lab-clip-test', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [entrypoint], cwd: tmpdir(),
+    env: { MEME_LAB_CHROMIUM_PATH: process.env.MEME_LAB_TEST_CHROMIUM },
+  }));
+  const input = { id: 'clip-spring-small-delight', caption: 'Finally, a quiet afternoon', position: 'bottom' };
+  const first = client.callTool({ name: 'meme_lab_render_caption_clip', arguments: input });
+  const overlapping = client.callTool({ name: 'meme_lab_render_caption_clip', arguments: input });
+  const response = await first;
+  assert.equal(response.isError, undefined, response.content[0].text);
+  const { output, reference, position } = response.structuredContent;
+  const path = fileURLToPath(output.uri);
+  t.after(() => rm(dirname(path), { recursive: true, force: true }));
+  const busy = await overlapping;
+  assert.equal(busy.isError, true);
+  assert.match(busy.content[0].text, /Studio export is already running/);
+  assert.equal(position, 'bottom');
+  assert.equal(reference.id, input.id);
+  assert.equal(reference.rights.state, 'established');
+  assert.match(reference.rights.attribution, /Spring/i);
+  assert.equal(output.width, 1920);
+  assert(output.height > 804);
+  assert(output.source_duration_seconds > 3 && output.source_duration_seconds < 4);
+  assert.deepEqual(response.content[1], {
+    type: 'resource_link', name: output.name, uri: output.uri, mimeType: output.mime_type, size: output.bytes,
+  });
+  const bytes = await readFile(path);
+  assert.equal(bytes.length, output.bytes);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), output.sha256);
+  if (output.mime_type === 'video/mp4') {
+    assert.equal(bytes.toString('ascii', 4, 8), 'ftyp');
+  } else {
+    assert.equal(output.mime_type, 'video/webm');
+    assert.deepEqual([...bytes.subarray(0, 4)], [26, 69, 223, 163]);
+  }
+  if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o600);
 });

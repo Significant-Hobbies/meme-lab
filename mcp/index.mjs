@@ -7,6 +7,7 @@ import {
 } from '../src/selector.mjs';
 import { validateComposition } from '../worker/src/caption-core.mjs';
 import { maxPageSize, readCatalogue } from './catalogue.mjs';
+import { renderCaptionClip } from './render-clip.mjs';
 import { renderCaptionPng, renderPngInput } from './render-png.mjs';
 
 const catalogue = await readCatalogue();
@@ -121,7 +122,7 @@ server.registerTool('meme_lab_render_caption_png', {
   inputSchema: renderPngInput,
   annotations: readOnly,
 }, async (input) => {
-  if (renderInProgress) return unavailable('A local PNG export is already running. Try again when it finishes.');
+  if (renderInProgress) return unavailable('A local Studio export is already running. Try again when it finishes.');
   renderInProgress = true;
   try {
     const { data, ...metadata } = await renderCaptionPng(input);
@@ -134,6 +135,40 @@ server.registerTool('meme_lab_render_caption_png', {
     };
   } catch (error) {
     return unavailable(error instanceof Error && !error.code ? error.message : 'The local PNG export failed.');
+  } finally {
+    renderInProgress = false;
+  }
+});
+
+server.registerTool('meme_lab_render_caption_clip', {
+  description: 'Export a public catalogue reaction clip with your caption above or below the original picture. The Studio renderer uses local Chrome, includes any recorded credit, and returns a silent MP4 or WebM in a private local temporary folder. Check the returned reuse rights before sharing.',
+  inputSchema: z.strictObject({
+    id: slug,
+    caption: z.string().trim().min(1).max(280).refine(
+      (caption) => Array.from(caption).length <= 140, 'Use at most 140 characters.',
+    ),
+    position: z.enum(['top', 'bottom']).default('top'),
+  }),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+}, async ({ id, caption, position }, { signal }) => {
+  const record = catalogue.clip(id);
+  if (!record) return unavailable('Choose an active reaction clip from the catalogue.');
+  if (renderInProgress) return unavailable('A local Studio export is already running. Try again when it finishes.');
+  renderInProgress = true;
+  try {
+    const output = await renderCaptionClip(record, { caption, position }, { signal });
+    const { snapshot, item } = catalogue.reference(id);
+    const response = result({ snapshot, reference: item, position, output });
+    response.content.push({
+      type: 'resource_link',
+      name: output.name,
+      uri: output.uri,
+      mimeType: output.mime_type,
+      size: output.bytes,
+    });
+    return response;
+  } catch (error) {
+    return unavailable(error instanceof Error && !error.code ? error.message : 'The local clip export failed.');
   } finally {
     renderInProgress = false;
   }
