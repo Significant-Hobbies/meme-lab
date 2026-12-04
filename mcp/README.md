@@ -36,6 +36,15 @@ Chromium with a temporary browser profile and removes the working files
 after rendering. On a machine where Chrome is installed in a different
 place, set `MEME_LAB_CHROMIUM_PATH` to the executable.
 
+Use `meme_lab_render_caption_clip` with a reaction clip ID from the catalogue,
+your caption, and optionally `position` set to `top` or `bottom`. It uses the
+Studio's Chrome renderer, includes the catalogue's credit when available, and
+returns a silent MP4 or WebM. Media comes from the bundled catalogue or Meme
+Lab's public clip endpoint. Caption text stays in the local render. The
+result contains a private local file link, its size and checksum, and the
+reference's reuse rights. Move the file out of the temporary folder if you
+want to keep it. Clip recording takes roughly the clip's playback time.
+
 Use Node.js 22 or newer. Install the pinned workspace dependencies with
 `pnpm install --frozen-lockfile`, then configure the MCP client's command as
 `node /absolute/path/to/meme-lab/mcp/index.mjs`. The server uses standard input

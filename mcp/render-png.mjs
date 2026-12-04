@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { localChromeArguments, localChromeCandidates, localChromeEnvironment } from './local-chrome.mjs';
 
 const run = promisify(execFile);
 const maxSourceBytes = 4_000_000;
 const maxOutputBytes = 8_000_000;
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const rendererUrl = new URL('../worker/public/meme-renderer.js', import.meta.url);
-const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 const fraction = z.number().min(0).max(1);
 const box = z.tuple([fraction, fraction, z.number().min(0.08).max(1), z.number().min(0.04).max(1)])
@@ -106,19 +106,9 @@ const errors = {
 };
 
 async function runChrome(page, directory) {
-  const requested = process.env.MEME_LAB_CHROMIUM_PATH;
-  const browsers = requested ? [requested] : process.platform === 'darwin'
-    ? [macChrome, 'chromium'] : ['google-chrome', 'chromium', 'chromium-browser'];
-  const args = [
-    '--headless', '--disable-background-networking', '--disable-component-update', '--disable-extensions',
-    '--disable-sync', '--no-first-run', '--no-default-browser-check',
-    `--user-data-dir=${join(directory, 'profile')}`, '--dump-dom', pathToFileURL(page).href,
-  ];
-  const env = Object.fromEntries(['PATH', 'HOME', 'LANG', 'LC_ALL', 'SYSTEMROOT', 'WINDIR'].flatMap(key =>
-    process.env[key] === undefined ? [] : [[key, process.env[key]]],
-  ));
-  env.TMPDIR = directory;
-  for (const browser of browsers) {
+  const args = [...localChromeArguments(directory), '--dump-dom', pathToFileURL(page).href];
+  const env = localChromeEnvironment(directory);
+  for (const browser of localChromeCandidates()) {
     try {
       return (await run(browser, args, { cwd: directory, env, timeout: 15_000, maxBuffer: 12_000_000 })).stdout;
     } catch (error) {
