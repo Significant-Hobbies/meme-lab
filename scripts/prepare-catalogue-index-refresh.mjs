@@ -1,6 +1,7 @@
 // Prepare vectors; this command never mutates an index. Back up and verify the
 // exact existing IDs before a separate, explicit upsert and retain rollback data.
 import { readFile, writeFile } from 'node:fs/promises';
+import { expectedRows, catalogueDigest } from './private-vector-catalogue.mjs';
 import { getPlatformProxy } from 'wrangler';
 import { semanticText, exampleText, hostedVectorId } from '../src/catalogue-index.mjs';
 import { hostedRetrievalCatalogue } from '../worker/src/catalogue.mjs';
@@ -42,6 +43,7 @@ const vectorId = (record, index, view) =>
     ? hostedVectorId(record.id, view)
     : `meme-${String(index + 1).padStart(4, '0')}-${view}`;
 const plan = {
+  source_catalogue: catalogueDigest(await expectedRows()),
   model: '@cf/baai/bge-base-en-v1.5',
   pooling: 'cls',
   records: targets.map(({ record, index }) => ({
