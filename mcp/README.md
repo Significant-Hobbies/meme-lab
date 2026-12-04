@@ -25,6 +25,17 @@ export. Supply its `prompt_hash`, `dataset_hash`, and original `scope`.
 The tool validates the result against that candidate pool and resolves
 references in the checked-in public catalogue.
 
+Use `meme_lab_render_caption_png` to render `draft.layers` from the caption
+tool or your edited layers onto PNG or JPEG bytes that you supply as
+base64. Source images can be up to 4 MB, 4096 pixels per side, and 12
+million pixels total. Pass `draft.expected_aspect` when you use an
+inspected template. The result is a PNG up to 8 MB at the decoded
+source dimensions. Artwork
+and caption text stay on this machine. The renderer uses Chrome or
+Chromium with a temporary browser profile and removes the working files
+after rendering. On a machine where Chrome is installed in a different
+place, set `MEME_LAB_CHROMIUM_PATH` to the executable.
+
 Use Node.js 22 or newer. Install the pinned workspace dependencies with
 `pnpm install --frozen-lockfile`, then configure the MCP client's command as
 `node /absolute/path/to/meme-lab/mcp/index.mjs`. The server uses standard input
