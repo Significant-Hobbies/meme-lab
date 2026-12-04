@@ -6,6 +6,7 @@ import {
   datasetHash, exportSelectionPrompt, lexicalSelect, poolFor, promptHash, validateRequest, validateSelection,
 } from '../src/selector.mjs';
 import { validateComposition } from '../worker/src/caption-core.mjs';
+import { prepareCaptionDraft } from './caption-prompt.mjs';
 import { maxPageSize, readCatalogue } from './catalogue.mjs';
 import { renderCaptionClip } from './render-clip.mjs';
 import { renderCaptionPng, renderPngInput } from './render-png.mjs';
@@ -113,6 +114,34 @@ server.registerTool('meme_lab_prepare_caption_layout', {
     return result({ ...layout, draft });
   } catch (error) {
     return unavailable(error instanceof Error ? error.message : 'Check the caption regions and try again.');
+  }
+});
+
+server.registerTool('meme_lab_prepare_caption_draft', {
+  description: 'Prepare the Studio caption prompt for an active meme or reaction clip. Optional clip preview frames are returned as images in chronological order. Pass a plain JSON response with the same inputs to validate an editable image draft or three clip captions. The tool uses the catalogue and local validation without calling an AI provider.',
+  inputSchema: z.strictObject({
+    id: slug,
+    comment: z.string().trim().min(1).max(1000),
+    tone: z.enum(['funny', 'relatable', 'deadpan', 'wholesome', 'dramatic']).default('funny'),
+    audience: z.string().max(80).optional(),
+    perspective: z.enum(['best_match', 'self', 'other', 'situation']).optional(),
+    frames: z.array(z.strictObject({
+      at_seconds: z.number().min(0).max(30),
+      data_url: z.string().max(160_000),
+    })).length(3).optional(),
+    response: z.string().min(1).max(32_000).optional(),
+  }),
+  annotations: readOnly,
+}, (input) => {
+  const match = catalogue.reference(input.id);
+  if (!match) return unavailable('Choose an active reference from the catalogue.');
+  try {
+    const { frameImages = [], ...draft } = prepareCaptionDraft(input, match.item, catalogue.clip(input.id));
+    const output = result({ snapshot: match.snapshot, reference: match.item, ...draft });
+    output.content.push(...frameImages);
+    return output;
+  } catch (error) {
+    return unavailable(error instanceof Error ? error.message : 'Check your caption brief or response.');
   }
 });
 

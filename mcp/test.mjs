@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { exportSelectionPrompt, lexicalSelect, validateRequest } from '../src/selector.mjs';
+import { clipCaptions } from '../worker/src/clip-captions.mjs';
+import { clipWriterOutput } from '../tests/fixtures/clip-writer-output.mjs';
+import { planComposition } from '../worker/src/meme-composition.mjs';
 
 const entrypoint = fileURLToPath(new URL('./index.mjs', import.meta.url));
 const pngFixture = "iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAYAAAC3kr3rAAABTUlEQVR4nO3ToREAIBDAMPYf7xeCBbhaEBHxNV0zs4G79ToAfmYQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFwABE7K71WU6spAAAAAElFTkSuQmCC";
@@ -22,7 +25,7 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
   const tools = await client.listTools();
   assert.deepEqual(tools.tools.map(({ name }) => name).sort(), [
     'meme_lab_export_selection_prompt', 'meme_lab_get_reference', 'meme_lab_list_filters',
-    'meme_lab_prepare_caption_layout', 'meme_lab_render_caption_clip', 'meme_lab_render_caption_png',
+    'meme_lab_prepare_caption_draft', 'meme_lab_prepare_caption_layout', 'meme_lab_render_caption_clip', 'meme_lab_render_caption_png',
     'meme_lab_search', 'meme_lab_select_references_locally',
     'meme_lab_validate_selection_response',
   ]);
@@ -199,6 +202,75 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
     const toolResult = await client.callTool({ name, arguments: args });
     assert.equal(toolResult.isError, true);
   }
+});
+
+test('prepares and validates the same image and clip caption drafts as the web Studio', async (t) => {
+  const client = new Client({ name: 'meme-lab-caption-test', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [entrypoint], cwd: tmpdir(),
+  }));
+  const call = (args) => client.callTool({ name: 'meme_lab_prepare_caption_draft', arguments: args });
+  const imageInput = {
+    id: 'drakeposting', comment: 'The tests passed when I changed nothing and ran them again.',
+    tone: 'deadpan', audience: 'Developers', perspective: 'self',
+  };
+  const image = await call(imageInput);
+  assert.equal(image.isError, undefined, image.content[0].text);
+  assert.equal(image.structuredContent.reference.id, 'drake-preference');
+  assert.equal(image.structuredContent.grounding, 'template');
+  const imagePlan = planComposition({ ...imageInput, candidate_id: 'drake-preference' });
+  assert.deepEqual(image.structuredContent.messages, [{ role: 'user', content: imagePlan.content }]);
+  const imageCaption = await call({ ...imageInput, response: JSON.stringify({
+    decision: 'compose', captions: [{ id: 'rejected', text: 'Debug the tests' }, { id: 'preferred', text: 'Up arrow, enter' }],
+  }) });
+  assert.equal(imageCaption.isError, undefined, imageCaption.content[0].text);
+  assert.equal(imageCaption.structuredContent.draft.layers[1].text, 'Up arrow, enter');
+  assert.deepEqual(imageCaption.structuredContent.draft.layers[1].box, imagePlan.profile.regions[1].box);
+
+  const frameBytes = await readFile(new URL('../tests/fixtures/public-ux/frame.jpg', import.meta.url));
+  const frames = [0.2, 0.7, 1.2].map(at_seconds => ({
+    at_seconds, data_url: 'data:image/jpeg;base64,' + frameBytes.toString('base64'),
+  }));
+  const clipInput = { ...imageInput, id: 'clip-spring-small-delight', frames };
+  const clip = await call(clipInput);
+  assert.equal(clip.isError, undefined, clip.content[0].text);
+  assert.equal(clip.structuredContent.grounding, 'visual');
+  assert.equal(clip.content.slice(1).length, 3);
+  assert(clip.content.slice(1).every(part => part.type === 'image' &&
+    part.mimeType === 'image/jpeg' && part.data === frameBytes.toString('base64')));
+  const catalogueOnly = await call({ ...clipInput, frames: undefined });
+  assert.equal(catalogueOnly.structuredContent.grounding, 'catalogue');
+  assert.match(catalogueOnly.structuredContent.messages[0].content, /do not claim to have watched/);
+
+  const captions = ['Up arrow, enter. My finest fix.', 'Succeeded by repeating myself.', 'Six debugging steps. One key.'];
+  const modelAnswer = clipWriterOutput(captions);
+  const request = new Request('https://example.test/api/clips/captions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...clipInput, candidate_id: clipInput.id }),
+  });
+  const website = await clipCaptions(request, { FREE_AI: { fetch: async (request) => {
+    const { messages } = await request.json();
+    assert.deepEqual(clip.structuredContent.messages, [
+      messages[0], { role: 'user', content: messages[1].content[0].text },
+    ]);
+    assert.deepEqual(messages[1].content.slice(1).map(part => part.image_url.url), frames.map(frame => frame.data_url));
+    return Response.json({ model: 'fixture', choices: [{ message: { content: JSON.stringify(modelAnswer) } }] });
+  } } });
+  assert.equal(website.status, 200);
+  assert.deepEqual((await website.json()).captions, captions);
+  const clipDraft = await call({ ...clipInput, response: JSON.stringify(modelAnswer) });
+  assert.deepEqual(clipDraft.structuredContent.draft, { decision: 'captions', captions });
+  assert.equal(clipDraft.content.length, 1);
+
+  const serious = await call({ ...clipInput, comment: 'My friend died and I need condolences.' });
+  assert.equal(serious.structuredContent.draft.decision, 'none');
+  assert.equal(serious.structuredContent.messages, undefined);
+  const malformed = await call({ ...clipInput, response: 'missing JSON' });
+  assert.equal(malformed.isError, true);
+  const badFrames = await call({ ...clipInput, frames: frames.map(frame => ({ ...frame, at_seconds: 1 })) });
+  assert.equal(badFrames.isError, true);
+  assert.equal((await call({ ...imageInput, frames })).isError, true);
 });
 
 test('renders Studio layers at the original resolution through stdio', {
