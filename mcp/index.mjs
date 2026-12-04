@@ -7,6 +7,7 @@ import {
 } from '../src/selector.mjs';
 import { validateComposition } from '../worker/src/caption-core.mjs';
 import { maxPageSize, readCatalogue } from './catalogue.mjs';
+import { renderCaptionPng, renderPngInput } from './render-png.mjs';
 
 const catalogue = await readCatalogue();
 const server = new McpServer({
@@ -111,6 +112,30 @@ server.registerTool('meme_lab_prepare_caption_layout', {
     return result({ ...layout, draft });
   } catch (error) {
     return unavailable(error instanceof Error ? error.message : 'Check the caption regions and try again.');
+  }
+});
+
+let renderInProgress = false;
+server.registerTool('meme_lab_render_caption_png', {
+  description: 'Render an edited Studio caption layout over a supplied PNG or JPEG. Provide source bytes as base64 and the layer list from a prepared draft or your own edits. Returns a PNG at the source resolution using the Studio renderer and local Chrome. Use media you can reuse.',
+  inputSchema: renderPngInput,
+  annotations: readOnly,
+}, async (input) => {
+  if (renderInProgress) return unavailable('A local PNG export is already running. Try again when it finishes.');
+  renderInProgress = true;
+  try {
+    const { data, ...metadata } = await renderCaptionPng(input);
+    return {
+      structuredContent: metadata,
+      content: [
+        { type: 'text', text: JSON.stringify(metadata) },
+        { type: 'image', mimeType: 'image/png', data },
+      ],
+    };
+  } catch (error) {
+    return unavailable(error instanceof Error && !error.code ? error.message : 'The local PNG export failed.');
+  } finally {
+    renderInProgress = false;
   }
 });
 

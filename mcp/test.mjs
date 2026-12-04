@@ -7,6 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { exportSelectionPrompt, lexicalSelect, validateRequest } from '../src/selector.mjs';
 
 const entrypoint = fileURLToPath(new URL('./index.mjs', import.meta.url));
+const pngFixture = "iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAYAAAC3kr3rAAABTUlEQVR4nO3ToREAIBDAMPYf7xeCBbhaEBHxNV0zs4G79ToAfmYQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFwABE7K71WU6spAAAAAElFTkSuQmCC";
 
 test('Meme Lab serves filtered pages, aliases and provenance over stdio', async (t) => {
   const client = new Client({ name: 'meme-lab-test', version: '1' });
@@ -18,12 +19,23 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
   const tools = await client.listTools();
   assert.deepEqual(tools.tools.map(({ name }) => name).sort(), [
     'meme_lab_export_selection_prompt', 'meme_lab_get_reference', 'meme_lab_list_filters',
-    'meme_lab_prepare_caption_layout', 'meme_lab_search', 'meme_lab_select_references_locally',
+    'meme_lab_prepare_caption_layout', 'meme_lab_render_caption_png',
+    'meme_lab_search', 'meme_lab_select_references_locally',
     'meme_lab_validate_selection_response',
   ]);
   assert(tools.tools.every(({ annotations }) =>
     annotations.readOnlyHint === true && annotations.openWorldHint === false,
   ));
+
+  const invalidImage = await client.callTool({
+    name: 'meme_lab_render_caption_png',
+    arguments: {
+      source_mime: 'image/png', source_base64: 'eHl6',
+      layers: [{ id: 'caption', text: 'Local export', box: [0.1, 0.1, 0.8, 0.4] }],
+    },
+  });
+  assert.equal(invalidImage.isError, true);
+  assert.match(invalidImage.content[0].text, /valid image/);
 
   const filters = await client.callTool({ name: 'meme_lab_list_filters', arguments: {} });
   assert(filters.structuredContent.snapshot.reference_count > 3000);
@@ -174,4 +186,38 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
     const toolResult = await client.callTool({ name, arguments: args });
     assert.equal(toolResult.isError, true);
   }
+});
+
+test('renders Studio layers at the original resolution through stdio', {
+  skip: !process.env.MEME_LAB_TEST_CHROMIUM,
+}, async (t) => {
+  const client = new Client({ name: 'meme-lab-png-test', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [entrypoint], cwd: tmpdir(),
+    env: { MEME_LAB_CHROMIUM_PATH: process.env.MEME_LAB_TEST_CHROMIUM },
+  }));
+  const source = {
+    source_mime: 'image/png',
+    source_base64: pngFixture,
+    expected_aspect: 200 / 120,
+    layers: [{ id: 'caption', text: 'Made locally', box: [0.1, 0.1, 0.8, 0.45], style: 'plain' }],
+  };
+  const render = (input) => client.callTool({ name: 'meme_lab_render_caption_png', arguments: input });
+  const first = await render(source);
+  assert.equal(first.isError, undefined);
+  assert.deepEqual({ width: first.structuredContent.width, height: first.structuredContent.height },
+    { width: 200, height: 120 });
+  const image = first.content.find(part => part.type === 'image');
+  assert.equal(image.mimeType, 'image/png');
+  const png = Buffer.from(image.data, 'base64');
+  assert.equal(png.readUInt32BE(16), 200);
+  assert.equal(png.readUInt32BE(20), 120);
+  assert.equal(png.length, first.structuredContent.bytes);
+  const second = await render({ ...source, layers: [{ ...source.layers[0], text: 'Different words' }] });
+  assert.notEqual(second.content.find(part => part.type === 'image').data, image.data);
+  const aspect = await render({ ...source, expected_aspect: 1 });
+  assert.equal(aspect.isError, true);
+  assert.match(aspect.content[0].text, /aspect ratio/);
+  assert(aspect.content.every(part => part.type !== 'image'));
 });
