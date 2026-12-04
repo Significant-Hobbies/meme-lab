@@ -2,6 +2,9 @@ import {retrievalCatalogue as catalogue} from './catalogue.mjs';
 import {reciprocalRankFuse} from './rank-fusion.mjs';
 import {reserveRetrievalBudget} from './ai-budget.mjs';
 
+import {getPrivateIndex} from './private-vector-index.mjs';
+import privateVectorRelease from './private-vector-release.json' with {type:'json'};
+
 export {reciprocalRankFuse} from './rank-fusion.mjs';
 
 export const EMBEDDING_MODEL='@cf/baai/bge-base-en-v1.5';
@@ -48,25 +51,27 @@ export function mergeWithReserve(broadMatches,reservedMatches,{limit=30,reserve=
   }).slice(0,limit);
 }
 
-async function retrieveViewPair(env,vector,topK,filter={}) {
+async function retrieveViewPair(index,vector,topK,filter={}) {
   const perViewTopK=Math.min(50,Math.max(topK,30));
   const [meaningResult,exampleResult]=await Promise.all([
-    env.MEME_INDEX.query(vector,{topK:perViewTopK,filter:{...filter,view:'meaning'},returnMetadata:'all'}),
-    env.MEME_INDEX.query(vector,{topK:perViewTopK,filter:{...filter,view:'example'},returnMetadata:'all'})
+    index.query(vector,{topK:perViewTopK,filter:{...filter,view:'meaning'},returnMetadata:'all'}),
+    index.query(vector,{topK:perViewTopK,filter:{...filter,view:'example'},returnMetadata:'all'})
   ]);
   return reciprocalRankFuse([meaningResult?.matches,exampleResult?.matches],{limit:topK});
 }
 
-export async function retrieveCandidates(env,comment,topK=30) {
-  await reserveRetrievalBudget(env);
+export async function retrieveCandidates(env,comment,topK=30,release=privateVectorRelease) {
+  const privateIndex=await getPrivateIndex(env.DB,release);
+  if (!privateIndex) await reserveRetrievalBudget(env);
+  const index=privateIndex??env.MEME_INDEX;
   if(!env.FREE_AI||typeof env.FREE_AI.run!=='function') throw new Error('Free AI gateway binding is unavailable.');
   const embedded=await env.FREE_AI.run('meme-lab',EMBEDDING_MODEL,{text:[comment],pooling:'cls'});
   const vector=embedded?.data?.[0];
   if(!Array.isArray(vector)||vector.length===0) throw new Error('Embedding model returned an invalid vector.');
   const coreReserve=Math.min(CORE_RESERVE,Math.max(0,topK-1));
   const [broadMatches,coreMatches]=await Promise.all([
-    retrieveViewPair(env,vector,topK),
-    coreReserve>0?retrieveViewPair(env,vector,coreReserve,{core:true}):[]
+    retrieveViewPair(index,vector,topK),
+    coreReserve>0?retrieveViewPair(index,vector,coreReserve,{core:true}):[]
   ]);
   const seen=new Set();
   const canonicalMatches=matches=>matches.flatMap(match=>{
@@ -81,7 +86,7 @@ export async function retrieveCandidates(env,comment,topK=30) {
   // Older Vectorize uploads may lack searchable metadata indexes. Keep the
   // matcher usable until those vectors can be reindexed with view/core filters.
   if(candidates.length===0) {
-    const unfiltered=await env.MEME_INDEX.query(vector,{topK:Math.min(50,topK*2),returnMetadata:'all'});
+    const unfiltered=await index.query(vector,{topK:Math.min(50,topK*2),returnMetadata:'all'});
     candidates=(unfiltered?.matches??[])
       .map(match=>byId.get(match.metadata?.catalogue_id))
       .map(record=>byId.get(record?.canonical_id)??record)

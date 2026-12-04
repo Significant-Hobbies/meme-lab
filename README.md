@@ -32,6 +32,13 @@ The selected catalog has 99 authored reactions across eight shelves. Thirty-four
 
 Hosted clips with authored meaning join automatic matching through `hosted-*` meaning/example vectors. Legacy positional IDs and the core reserve remain unchanged. Use `scripts/prepare-catalogue-index-refresh.mjs --include-hosted` to prepare a bounded upsert, back up the exact existing vectors, then verify all new and replaced records after applying. A gallery tag alone still grants no retrieval eligibility.
 
+The picker also supports an optional private, immutable D1 snapshot of the two retrieval views. The checked-in `worker/src/private-vector-release.json` selects the release. Its default value `null` keeps the guarded Vectorize path. To qualify a snapshot:
+
+1. Use `node scripts/prepare-private-vector-pack.mjs --source=<full private vector export> --source-catalogue=<digest from embedding publication> --out=<new private directory>`. Store the private export and generated SQL outside the checkout and public assets. The exporter validates every vector ID, view, dimension, catalogue membership and filter.
+2. Apply migration `0002_private_vector_pages.sql` and import the generated page SQL files into the target D1 database. Imports are retryable. Keep the previous revision for rollback.
+3. Run `node scripts/verify-private-vector-pack.mjs --database=DB --manifest=<private output>/release.json --local` or explicitly select `--remote` for the remote readback. Verify picker rankings and cold Worker cost before activation. Copy only the verified `release.json` to `worker/src/private-vector-release.json` and release the Worker. Restoring the previous manifest restores the previous search route. Catalogue changes require a new matching snapshot or switching the manifest back to `null`.
+
+
 For bounded visual review, use `scripts/prepare-catalogue-review.py` (Pillow,
 ffmpeg and ffprobe required), then `scripts/annotate-catalogue.mjs` with its prepared
 JSONL and an existing local remote gateway configuration. Both stages resume from
