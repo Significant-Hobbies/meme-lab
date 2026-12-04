@@ -16,6 +16,15 @@ app's export action. It takes the situation or conversation you provide and
 returns the prompt, candidate response schema, and version fingerprints.
 The local process builds the export in memory.
 
+Use `meme_lab_select_references_locally` for the app's local keyword
+selection. It includes the matched public references and their reuse
+status. A keyword score measures overlap.
+
+Use `meme_lab_validate_selection_response` with JSON returned for a prompt
+export. Supply its `prompt_hash`, `dataset_hash`, and original `scope`.
+The tool validates the result against that candidate pool and resolves
+references in the checked-in public catalogue.
+
 Use Node.js 22 or newer. Install the pinned workspace dependencies with
 `pnpm install --frozen-lockfile`, then configure the MCP client's command as
 `node /absolute/path/to/meme-lab/mcp/index.mjs`. The server uses standard input

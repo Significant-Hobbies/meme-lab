@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { exportSelectionPrompt } from '../src/selector.mjs';
+import { exportSelectionPrompt, lexicalSelect, validateRequest } from '../src/selector.mjs';
 
 const entrypoint = fileURLToPath(new URL('./index.mjs', import.meta.url));
 
@@ -18,7 +18,8 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
   const tools = await client.listTools();
   assert.deepEqual(tools.tools.map(({ name }) => name).sort(), [
     'meme_lab_export_selection_prompt', 'meme_lab_get_reference', 'meme_lab_list_filters',
-    'meme_lab_prepare_caption_layout', 'meme_lab_search',
+    'meme_lab_prepare_caption_layout', 'meme_lab_search', 'meme_lab_select_references_locally',
+    'meme_lab_validate_selection_response',
   ]);
   assert(tools.tools.every(({ annotations }) =>
     annotations.readOnlyHint === true && annotations.openWorldHint === false,
@@ -104,10 +105,62 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
   assert.deepEqual(JSON.parse(prompt.content[0].text), prompt.structuredContent);
   assert.equal(prompt.structuredContent.schema.properties.candidates.items.properties.id.enum.length, 30);
 
+  const localArgs = { context: 'Waiting skeleton, still stuck in a long queue.' };
+  const local = await client.callTool({ name: 'meme_lab_select_references_locally', arguments: localArgs });
+  const localResult = local.structuredContent;
+  assert.equal(localResult.method, 'lexical-baseline');
+  assert.deepEqual(localResult.selection, lexicalSelect(validateRequest(localArgs)));
+  const waiting = localResult.references.find(({ candidate_id }) => candidate_id === 'waiting-skeleton');
+  assert.equal(waiting.reference.rights.state, 'not_established');
+
+  const { prompt_hash, dataset_hash } = prompt.structuredContent;
+  const input = { prompt_hash, dataset_hash };
+  const selected = {
+    decision: 'meme',
+    situation: 'A long wait.',
+    intent: 'Acknowledge the delay with humour.',
+    target: 'The queue.',
+    candidates: [{ id: 'waiting-skeleton', reason: 'It depicts an absurdly long wait.' }],
+    none_reason: '',
+  };
+  const supplied = await client.callTool({
+    name: 'meme_lab_validate_selection_response',
+    arguments: { ...input, response: '```json\n' + JSON.stringify(selected) + '\n```' },
+  });
+  assert.equal(supplied.isError ?? false, false);
+  assert.equal(supplied.structuredContent.method, 'supplied-response');
+  assert.deepEqual(supplied.structuredContent.selection, selected);
+  assert.equal(supplied.structuredContent.references[0].availability, 'active');
+  assert.equal(supplied.structuredContent.references[0].reference.rights.state, 'not_established');
+  assert.deepEqual(JSON.parse(supplied.content[0].text), supplied.structuredContent);
+
+  const abstention = await client.callTool({
+    name: 'meme_lab_validate_selection_response',
+    arguments: {
+      ...input,
+      response: JSON.stringify({
+        ...selected, decision: 'none', candidates: [], none_reason: 'A direct reply would be more useful.',
+      }),
+    },
+  });
+  assert.equal(abstention.structuredContent.selection.decision, 'none');
+  assert.deepEqual(abstention.structuredContent.references, []);
+
   for (const [name, args] of [
     ['meme_lab_export_selection_prompt', { context: ' ' }],
     ['meme_lab_export_selection_prompt', { context: 'x'.repeat(6001) }],
     ['meme_lab_export_selection_prompt', { context: 'A delayed queue.', recent_ids: ['invented-reference'] }],
+    ['meme_lab_select_references_locally', { context: ' ' }],
+    ['meme_lab_validate_selection_response', { ...input, response: '{ broken JSON' }],
+    ['meme_lab_validate_selection_response', { ...input, dataset_hash: '0'.repeat(64), response: JSON.stringify(selected) }],
+    ['meme_lab_validate_selection_response', {
+      ...input,
+      response: JSON.stringify({ ...selected, candidates: [{ ...selected.candidates[0], id: 'drake-preference' }] }),
+    }],
+    ['meme_lab_validate_selection_response', {
+      ...input,
+      response: JSON.stringify({ ...selected, candidates: [selected.candidates[0], selected.candidates[0]] }),
+    }],
     ['meme_lab_prepare_caption_layout', { id: 'same-picture' }],
     ['meme_lab_prepare_caption_layout', {
       id: 'drake-preference',
