@@ -16,6 +16,14 @@ Return JSON only. For a suitable reaction: {"decision":"captions","reaction":"br
 If the reaction is emotionally incompatible or unreadable: {"decision":"reference","drafts":[],"selected":[]}. For serious help, grief, danger or factual guidance: {"decision":"none","drafts":[],"selected":[]}.`;
 }
 
+export function clipCaptionMessages(comment,record,brief,frames) {
+  const instructions=clipWriterInstructions(brief,frames.length>0);
+  const reference={name:record.name,meaning:record.message,relationship:record.relational_pattern,near_miss:record.near_miss_context};
+  const text=JSON.stringify({situation:comment,audience:brief.audience,reference,frame_times:frames.map(frame=>frame.at_seconds)});
+  const content=frames.length?[{type:'text',text},...frames.map(frame=>({type:'image_url',image_url:{url:frame.data_url,detail:'low'}}))]:text;
+  return [{role:'system',content:instructions},{role:'user',content}];
+}
+
 const shortText=(value,max)=>typeof value==='string'&&value.trim()&&Array.from(value.trim()).length<=max&&!/[\u0000-\u0008\u000b-\u001f\u007f]/u.test(value);
 
 export function selectClipDrafts(value) {

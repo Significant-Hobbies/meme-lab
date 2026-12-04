@@ -2,7 +2,7 @@ import {catalogue,clipLibrary} from './catalogue.mjs';
 import {needsSeriousHandling,requiresFactualAnswer} from './classification.mjs';
 import {boundedBytes} from './meme-composition.mjs';
 import {captionBrief} from './caption-brief.mjs';
-import {clipWriterInstructions,selectClipDrafts} from './clip-caption-writer.mjs';
+import {clipCaptionMessages,selectClipDrafts} from './clip-caption-writer.mjs';
 
 const byId=new Map([...catalogue,...clipLibrary].map(record=>[record.id,record]));
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow'}});
@@ -78,14 +78,11 @@ export async function clipCaptions(request,env) {
   const comment=body.comment.trim();
   if(needsSeriousHandling(comment)||requiresFactualAnswer(comment))return json({decision:'none',captions:[],message:'This calls for a sincere response rather than a meme.'});
   if(typeof env.FREE_AI?.fetch!=='function')return json({error:'Caption generation is temporarily unavailable. You can still write your own caption.'},503);
-  const instructions=clipWriterInstructions(brief,frames.length>0);
-  const data={situation:comment,audience:brief.audience,reference:{name:record.name,meaning:record.message,relationship:record.relational_pattern,near_miss:record.near_miss_context}};
   const headers={'content-type':'application/json',authorization:'Bearer service-binding','x-gateway-project-id':'meme-lab'};
   const address=request.headers.get('cf-connecting-ip');if(address)headers['cf-connecting-ip']=address;
   try {
-    const text=JSON.stringify({...data,frame_times:frames.map(frame=>frame.at_seconds)});
-    const content=frames.length?[{type:'text',text},...frames.map(frame=>({type:'image_url',image_url:{url:frame.data_url,detail:'low'}}))]:text;
-    const response=await env.FREE_AI.fetch(new Request('https://fleet-gateway.internal/v1/chat/completions',{method:'POST',headers,signal:AbortSignal.any([request.signal,AbortSignal.timeout(20000)]),body:JSON.stringify({model:'auto',reasoning_effort:'low',stream:false,response_format:{type:'json_object'},max_tokens:1200,messages:[{role:'system',content:instructions},{role:'user',content}]})}));
+    const messages=clipCaptionMessages(comment,record,brief,frames);
+    const response=await env.FREE_AI.fetch(new Request('https://fleet-gateway.internal/v1/chat/completions',{method:'POST',headers,signal:AbortSignal.any([request.signal,AbortSignal.timeout(20000)]),body:JSON.stringify({model:'auto',reasoning_effort:'low',stream:false,response_format:{type:'json_object'},max_tokens:1200,messages})}));
     if(!response.ok){await response.body?.cancel();return json({error:'Caption generation is temporarily unavailable. Try again or write your own caption.'},response.status===429?429:503);}
     const raw=JSON.parse(new TextDecoder().decode(await boundedBytes(response.body,16000)));
     if(typeof raw.model!=='string'||!raw.model.trim()||raw.model==='auto'||(raw.x_gateway?.model&&raw.x_gateway.model!==raw.model))throw new Error('Missing served-model attribution.');

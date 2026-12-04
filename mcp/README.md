@@ -25,6 +25,13 @@ export. Supply its `prompt_hash`, `dataset_hash`, and original `scope`.
 The tool validates the result against that candidate pool and resolves
 references in the checked-in public catalogue.
 
+Use `meme_lab_prepare_caption_draft` to get the Studio prompt for an active
+image or reaction clip. Supply a situation, optional audience, and tone.
+For clips, three chronological JPEG previews give the prompt visual context.
+Call again with the same brief and the model's JSON response to validate the
+editable image layers or ranked clip captions. The local server builds and
+validates the draft without sending the brief to a model.
+
 Use `meme_lab_render_caption_png` to render `draft.layers` from the caption
 tool or your edited layers onto PNG or JPEG bytes that you supply as
 base64. Source images can be up to 4 MB, 4096 pixels per side, and 12
