@@ -2,7 +2,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { taxonomy } from '../src/catalogue-model.mjs';
-import { exportSelectionPrompt } from '../src/selector.mjs';
+import {
+  datasetHash, exportSelectionPrompt, lexicalSelect, poolFor, promptHash, validateRequest, validateSelection,
+} from '../src/selector.mjs';
 import { validateComposition } from '../worker/src/caption-core.mjs';
 import { maxPageSize, readCatalogue } from './catalogue.mjs';
 
@@ -16,6 +18,15 @@ const server = new McpServer({
 
 const readOnly = { readOnlyHint: true, openWorldHint: false };
 const slug = z.string().min(1).max(150).regex(/^[a-z0-9][a-z0-9_-]*$/);
+const scope = z.enum(['reactions', 'all']);
+const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
+const selectionInputs = z.strictObject({
+  context: z.string().min(1).max(6000),
+  scope: scope.optional(),
+  representation: z.enum(['minimal', 'enriched']).optional(),
+  style: z.enum(['playful', 'gentle', 'dry']).optional(),
+  recent_ids: z.array(slug).max(10).optional(),
+});
 
 function result(data) {
   return {
@@ -105,19 +116,59 @@ server.registerTool('meme_lab_prepare_caption_layout', {
 
 server.registerTool('meme_lab_export_selection_prompt', {
   description: 'Build and return the Meme Lab selector prompt and candidate response schema from text supplied in this call. The export is built entirely in the local MCP process.',
-  inputSchema: z.strictObject({
-    context: z.string().min(1).max(6000),
-    scope: z.enum(['reactions', 'all']).optional(),
-    representation: z.enum(['minimal', 'enriched']).optional(),
-    style: z.enum(['playful', 'gentle', 'dry']).optional(),
-    recent_ids: z.array(slug).max(10).optional(),
-  }),
+  inputSchema: selectionInputs,
   annotations: readOnly,
 }, (input) => {
   try {
     return result(exportSelectionPrompt(input));
   } catch (error) {
     return unavailable(error instanceof Error ? error.message : 'Check the selection prompt inputs and try again.');
+  }
+});
+
+function selectionResult(method, selection) {
+  const references = selection.candidates.map(({ id }) => {
+    const match = catalogue.reference(id);
+    return match
+      ? { candidate_id: id, availability: 'active', reference: match.item }
+      : { candidate_id: id, availability: 'unavailable' };
+  });
+  return result({ method, selection, references, prompt_hash: promptHash, dataset_hash: datasetHash });
+}
+
+server.registerTool('meme_lab_select_references_locally', {
+  description: 'Run the app’s keyword-based selector on a supplied situation or conversation. Returns diagnostic matches and active public references with rights. A keyword score is not social fit or reuse permission.',
+  inputSchema: selectionInputs,
+  annotations: readOnly,
+}, (input) => {
+  try {
+    return selectionResult('lexical-baseline', lexicalSelect(validateRequest(input)));
+  } catch (error) {
+    return unavailable(error instanceof Error ? error.message : 'Check the selection inputs and try again.');
+  }
+});
+
+server.registerTool('meme_lab_validate_selection_response', {
+  description: 'Validate JSON supplied from a Meme Lab selection prompt export. Send the export’s prompt_hash and dataset_hash and its original scope. Returns the validated answer and active reference provenance from the local snapshot.',
+  inputSchema: z.strictObject({
+    scope: scope.default('reactions'),
+    prompt_hash: fingerprint,
+    dataset_hash: fingerprint,
+    response: z.string().trim().min(1).max(100_000),
+  }),
+  annotations: readOnly,
+}, ({ scope: selectionScope, prompt_hash, dataset_hash, response }) => {
+  if (prompt_hash !== promptHash || dataset_hash !== datasetHash) {
+    return unavailable('The prompt or catalogue version has changed. Export a fresh selection prompt.');
+  }
+  try {
+    const allowed = new Set(poolFor(selectionScope).map(({ id }) => id));
+    return selectionResult('supplied-response', validateSelection(response, allowed));
+  } catch (error) {
+    const message = error instanceof Error && !(error instanceof SyntaxError)
+      ? error.message
+      : 'Provide a valid selection response as JSON.';
+    return unavailable(message);
   }
 });
 
