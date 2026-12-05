@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { browseCatalogue, catalogueViews } from '../src/catalogue-model.mjs';
 import { clipSource } from '../worker/src/clip-captions.mjs';
-import { templateFor } from '../worker/src/meme-templates.mjs';
+import { creationMediaUrl, templateFor } from '../worker/src/meme-templates.mjs';
 
 const origin = 'https://memes.significanthobbies.com';
 const catalogueUrl = new URL('../worker/public/catalogue-v2.json', import.meta.url);
@@ -78,6 +78,11 @@ export async function readCatalogue() {
       if (!record) return null;
       const profile = templateFor(record);
       return profile ? { record, profile } : null;
+    },
+
+    editableImage(id) {
+      const record = byId.get(canonicalById.get(id));
+      return creationMediaUrl(record) ? record : null;
     },
 
     clip(id) {

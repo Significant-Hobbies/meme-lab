@@ -8,8 +8,9 @@ import {
 import { validateComposition } from '../worker/src/caption-core.mjs';
 import { prepareCaptionDraft } from './caption-prompt.mjs';
 import { maxPageSize, readCatalogue } from './catalogue.mjs';
+import { readGalleryImage } from './gallery-image.mjs';
 import { renderCaptionClip } from './render-clip.mjs';
-import { renderCaptionPng, renderPngInput } from './render-png.mjs';
+import { maxGalleryImageBytes, renderCaptionPng, renderPngInput } from './render-png.mjs';
 
 const catalogue = await readCatalogue();
 const server = new McpServer({
@@ -147,18 +148,27 @@ server.registerTool('meme_lab_prepare_caption_draft', {
 
 let renderInProgress = false;
 server.registerTool('meme_lab_render_caption_png', {
-  description: 'Render an edited Studio caption layout over a supplied PNG or JPEG. Provide source bytes as base64 and the layer list from a prepared draft or your own edits. Returns a PNG at the source resolution using the Studio renderer and local Chrome. Use media you can reuse.',
+  description: 'Render edited Studio caption layers to a PNG at the original resolution. Supply either a gallery reference ID or PNG, JPEG, or WebP bytes as base64. For a reference, only the public source image is fetched and reuse rights are returned. Captions render locally and are never sent to the image service.',
   inputSchema: renderPngInput,
-  annotations: readOnly,
-}, async (input) => {
+  annotations: { ...readOnly, openWorldHint: true },
+}, async (input, { signal }) => {
+  const record = input.reference_id ? catalogue.editableImage(input.reference_id) : null;
+  if (input.reference_id && !record) return unavailable('Choose an active gallery image that opens in Studio.');
   if (renderInProgress) return unavailable('A local Studio export is already running. Try again when it finishes.');
   renderInProgress = true;
   try {
-    const { data, ...metadata } = await renderCaptionPng(input);
+    const source = record ? await readGalleryImage(record, { signal }) : input;
+    const expected_aspect = input.expected_aspect ??
+      (record ? catalogue.captionTemplate(input.reference_id)?.profile.aspect : undefined);
+    const { data, ...metadata } = await renderCaptionPng(
+      { ...source, layers: input.layers, expected_aspect },
+      record ? { byteLimit: maxGalleryImageBytes } : undefined,
+    );
+    const output = record ? { ...metadata, reference: catalogue.reference(input.reference_id).item } : metadata;
     return {
-      structuredContent: metadata,
+      structuredContent: output,
       content: [
-        { type: 'text', text: JSON.stringify(metadata) },
+        { type: 'text', text: JSON.stringify(output) },
         { type: 'image', mimeType: 'image/png', data },
       ],
     };
