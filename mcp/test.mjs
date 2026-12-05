@@ -11,6 +11,7 @@ import { exportSelectionPrompt, lexicalSelect, validateRequest } from '../src/se
 import { clipCaptions } from '../worker/src/clip-captions.mjs';
 import { clipWriterOutput } from '../tests/fixtures/clip-writer-output.mjs';
 import { planComposition } from '../worker/src/meme-composition.mjs';
+import { readGalleryImage } from './gallery-image.mjs';
 
 const entrypoint = fileURLToPath(new URL('./index.mjs', import.meta.url));
 const pngFixture = "iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAYAAAC3kr3rAAABTUlEQVR4nO3ToREAIBDAMPYf7xeCBbhaEBHxNV0zs4G79ToAfmYQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFwABE7K71WU6spAAAAAElFTkSuQmCC";
@@ -33,7 +34,9 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
   assert.deepEqual(clipTool.annotations, {
     readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true,
   });
-  assert(tools.tools.filter((tool) => tool !== clipTool).every(({ annotations }) =>
+  const pngTool = tools.tools.find(({ name }) => name === 'meme_lab_render_caption_png');
+  assert.deepEqual(pngTool.annotations, { readOnlyHint: true, openWorldHint: true });
+  assert(tools.tools.filter((tool) => tool !== clipTool && tool !== pngTool).every(({ annotations }) =>
     annotations.readOnlyHint === true && annotations.openWorldHint === false,
   ));
 
@@ -271,6 +274,122 @@ test('prepares and validates the same image and clip caption drafts as the web S
   const badFrames = await call({ ...clipInput, frames: frames.map(frame => ({ ...frame, at_seconds: 1 })) });
   assert.equal(badFrames.isError, true);
   assert.equal((await call({ ...imageInput, frames })).isError, true);
+});
+
+test('gallery image fetch pins the Studio route, rejects redirects and stops an oversized stream', async () => {
+  const record = { id: 'drake-preference', media_revision: 'fixture-r1' };
+  const image = Buffer.from(pngFixture, 'base64');
+  const captured = [];
+  const source = await readGalleryImage(record, {
+    fetchImpl: async (url, options) => {
+      captured.push({ url: url.href, redirect: options.redirect, credentials: options.credentials });
+      assert(options.signal instanceof AbortSignal);
+      assert.equal(options.method, undefined);
+      assert.equal(options.body, undefined);
+      return new Response(image, { headers: { 'content-type': 'image/png' } });
+    },
+  });
+  assert.deepEqual(captured, [{
+    url: 'https://memes.significanthobbies.com/api/create/media/drake-preference?v=fixture-r1',
+    redirect: 'error',
+    credentials: 'omit',
+  }]);
+  assert.deepEqual(source, { source_mime: 'image/png', source_base64: pngFixture });
+
+  let cancelled = false;
+  const stream = new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array(6 * 1024 * 1024 + 1)); },
+    cancel() { cancelled = true; },
+  });
+  for (const fetchImpl of [
+    async () => new Response(null, { status: 302, headers: { location: 'https://invalid.test' } }),
+    async () => new Response('<html>not an image</html>', { headers: { 'content-type': 'text/html' } }),
+    async () => new Response(stream, { headers: { 'content-type': 'image/jpeg' } }),
+  ]) {
+    await assert.rejects(readGalleryImage(record, { fetchImpl }), /gallery source image/);
+  }
+  assert.equal(cancelled, true);
+});
+
+test('renders a gallery reference into a PNG through the existing stdio tool', {
+  skip: !process.env.MEME_LAB_TEST_CHROMIUM,
+}, async (t) => {
+  const client = new Client({ name: 'meme-lab-gallery-png-test', version: '1' });
+  t.after(() => client.close());
+  const fixture = new URL('../tests/fixtures/public-ux/studio-source.webp', import.meta.url);
+  const preload = [
+    "import { readFile } from 'node:fs/promises';",
+    'globalThis.fetch = async (url, options) => {',
+    "  if (url.origin !== 'https://memes.significanthobbies.com' ||",
+    "      url.pathname !== '/api/create/media/drake-preference' ||",
+    "      [...url.searchParams.keys()].some(key => key !== 'v') ||",
+    "      options.redirect !== 'error' || options.body !== undefined) throw new Error('Unexpected request');",
+    "  return new Response(await readFile(new URL(" + JSON.stringify(fixture.href) + ")),",
+    "    { headers: { 'content-type': 'image/webp' } });",
+    '};',
+  ].join('\n');
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: ['--import', 'data:text/javascript;base64,' + Buffer.from(preload).toString('base64'), entrypoint],
+    cwd: tmpdir(),
+    env: { MEME_LAB_CHROMIUM_PATH: process.env.MEME_LAB_TEST_CHROMIUM },
+  }));
+  const inputs = {
+    reference_id: 'drakeposting',
+    expected_aspect: 200 / 120,
+    layers: [{ id: 'caption', text: 'A private fixture caption', box: [0.1, 0.08, 0.8, 0.45] }],
+  };
+  const render = (arguments_) => client.callTool({ name: 'meme_lab_render_caption_png', arguments: arguments_ });
+  const response = await render(inputs);
+  assert.equal(response.isError, undefined, JSON.stringify(response.content[0]));
+  const { width, height, reference } = response.structuredContent;
+  assert.deepEqual({ width, height }, { width: 200, height: 120 });
+  assert.equal(reference.id, 'drake-preference');
+  assert.equal(reference.requested_id, 'drakeposting');
+  assert.equal(reference.rights.state, 'not_established');
+  const output = response.content.find(part => part.type === 'image');
+  assert.equal(output.mimeType, 'image/png');
+  const rendered = Buffer.from(output.data, 'base64');
+  assert.deepEqual({ width: rendered.readUInt32BE(16), height: rendered.readUInt32BE(20) }, { width, height });
+
+  const { reference_id, ...raw } = inputs;
+  const webp = await readFile(fixture);
+  const equivalent = await render({ ...raw, source_mime: 'image/webp', source_base64: webp.toString('base64') });
+  assert.equal(equivalent.isError, undefined, JSON.stringify(equivalent.content[0]));
+  assert.equal(equivalent.content.find(part => part.type === 'image').data, output.data);
+
+  for (const bytes of [
+    "UklGRtoAAABXRUJQVlA4IM4AAADwCwCdASrIAHgAPpFInkqlpKMhpmgAsBIJaW7xIBXMF/sBwKVM22G2w22G2w22G2w22G2w22G2w22G2wuaDEPVncQMgBLd4oAIeZzzEmdh9sPVncQMfsAOwxT+THOeqpT/YRifyCY2YAD+/qMS+9aLwXnY86J8dgjgvDJcpPwBcRACZOgTbcJ4io06KeLjMMFegAkOooDHMRJNuim3CpPwv39Y6ujpA2MwKSMAoP7O0DLxCTAbNG4HuJWH/2RtsvCT6EWohrjffFWAAAAAAA==",
+    "UklGRnwAAABXRUJQVlA4WAoAAAAEAAAAxwAAdwAAVlA4TCcAAAAvx8AdAA9wve5bpj9Nef7jwWA0ABmfec3nos5WIvo/Afhr5Zhl0c8AWE1QIC0AAAA8bWV0YWRhdGE+c3ludGhldGljIHN0dWRpbyBmaXh0dXJlPC9tZXRhZGF0YT4A",
+  ]) {
+    const result = await render({ ...raw, source_mime: 'image/webp', source_base64: bytes });
+    assert.equal(result.isError, undefined, JSON.stringify(result.content[0]));
+    assert.deepEqual([result.structuredContent.width, result.structuredContent.height], [200, 120]);
+  }
+  const animation = await render({
+    ...raw, source_mime: 'image/webp',
+    source_base64: "UklGRnYCAABXRUJQVlA4WAoAAAACAAAAxwAAdwAAQU5JTQYAAAD/////AABBTk1GxgEAAAAAAAAAAMcAAHcAAGQAAAJWUDggrgEAAHARAJ0BKsgAeAA+bTaYSKQjIqEjdGiwgA2JaW7f8C9AvAH6ASPqEJwd2weTewXfJwzYMD+lDudwYH9KHc7gwP6UO53Bgf0odzuC+7Gt2lFMkhy+YcHa/DmxajrITqwNqkhy+YcHZ7LubgWhiHjl3ObvMEG8wQbzBBvMEG8wQbzAs3e7YY5vLz+YNPTlzuDA/pQ7loAA/vf/L970tcNfzxvNL6bGhqE16Qjl2m1cgQnGV6LklEHv7/9JHZOn9p+ScSsOPw6qJ//0uZR/5/8fPPhoeQS/O+3Pv/+Nhv7//5Wh//jYb+//+VlbzLkDWiJXi5EqwVmOe3ad/r6Ln//9///+LD/0uf9LD/hr/8Nf3U91PdT3LH40xp4f/+NLJ/jP/+x6u/5cH9dn7YujH//j8r/4JD//H5X/wSHpxYNlTgTQlGvjQv90Qi5BP8OHsi+5//v1He5v/Fz78Z/WGzTCFB7D6QNxrtH1sbh6bkT+379f9XNSy/ufx5WkFr//3sIi38baoPmdOSsK+NxhgiQCy0i5gEBW5w0PDOCvhhmhhmhhmhhmhhmhhmhhmgoAAABBTk1GfAAAAAAAAAAAAMcAAHcAAGQAAABWUDggZAAAABQKAJ0BKsgAeAAuTTabTYAABMS0t26Ajjm+2SaDqpy0IMHy6eCY3e3Tx2sljFrp47WSxi108drJYxa6eO1ksYtdPHayWMWunjtZLGLXTx2sljFrp47WSxUAAP4QWabuEz6gAAA=",
+  });
+  assert.equal(animation.isError, true);
+  assert.match(animation.content[0].text, /valid image/);
+  const malformed = Buffer.from(webp);
+  malformed.writeUInt32LE(20, 4);
+  const invalidImage = await render({
+    ...raw, source_mime: 'image/webp', source_base64: malformed.toString('base64'),
+  });
+  assert.equal(invalidImage.isError, true);
+  assert.match(invalidImage.content[0].text, /valid image/);
+  for (const invalid of [
+    { ...inputs, source_mime: 'image/png', source_base64: pngFixture },
+    { ...inputs, reference_id: 'clip-bbb-small-joy' },
+    { ...inputs, reference_id: 'https://invalid.test/image.png' },
+    { ...inputs, reference_id: 'unknown-gallery-reference' },
+    { ...raw, source_mime: 'image/png' },
+  ]) {
+    const output = await render(invalid);
+    assert.equal(output.isError, true);
+    assert(output.content.every(part => part.type !== 'image'));
+  }
 });
 
 test('renders Studio layers at the original resolution through stdio', {

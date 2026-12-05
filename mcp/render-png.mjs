@@ -8,7 +8,9 @@ import { z } from 'zod';
 import { localChromeArguments, localChromeCandidates, localChromeEnvironment } from './local-chrome.mjs';
 
 const run = promisify(execFile);
-const maxSourceBytes = 4_000_000;
+const maxInputBytes = 4_000_000;
+export const maxGalleryImageBytes = 6 * 1024 * 1024;
+export const rasterMimeTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const maxOutputBytes = 8_000_000;
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const rendererUrl = new URL('../worker/public/meme-renderer.js', import.meta.url);
@@ -29,12 +31,16 @@ const layer = z.strictObject({
 });
 
 export const renderPngInput = z.strictObject({
-  source_mime: z.enum(['image/png', 'image/jpeg']),
-  source_base64: z.string().min(4).max(4 * Math.ceil(maxSourceBytes / 3)),
+  reference_id: z.string().max(150).regex(/^[a-z0-9][a-z0-9_-]*$/).optional(),
+  source_mime: z.enum(rasterMimeTypes).optional(),
+  source_base64: z.string().min(4).max(4 * Math.ceil(maxInputBytes / 3)).optional(),
   layers: z.array(layer).min(1).max(8).refine(items =>
     new Set(items.map(item => item.id)).size === items.length, 'Caption IDs must be unique.'),
   expected_aspect: z.number().positive().nullable().optional(),
-});
+}).refine(({ reference_id, source_mime, source_base64 }) =>
+  reference_id ? source_mime === undefined && source_base64 === undefined
+    : source_mime !== undefined && source_base64 !== undefined,
+  'Provide either a gallery reference ID or both source_mime and source_base64.');
 
 function pngSize(bytes) {
   if (bytes.length < 33 || !bytes.subarray(0, 8).equals(pngSignature) ||
@@ -59,6 +65,33 @@ function jpegSize(bytes) {
   }
   return null;
 }
+
+function webpSize(bytes) {
+  if (bytes.length < 26 || bytes.toString('ascii', 0, 4) !== 'RIFF' ||
+      bytes.readUInt32LE(4) + 8 !== bytes.length || bytes.toString('ascii', 8, 12) !== 'WEBP') return null;
+  const type = bytes.toString('ascii', 12, 16);
+  const length = bytes.readUInt32LE(16);
+  if (20 + length + (length % 2) > bytes.length) return null;
+  if (type === 'VP8X' && length === 10 && (bytes[20] & 2) === 0) {
+    return { width: bytes.readUIntLE(24, 3) + 1, height: bytes.readUIntLE(27, 3) + 1 };
+  }
+  if (type === 'VP8L' && length >= 5 && bytes[20] === 0x2f) {
+    const dimensions = bytes.readUInt32LE(21);
+    if (dimensions >>> 29) return null;
+    return { width: (dimensions & 0x3fff) + 1, height: ((dimensions >>> 14) & 0x3fff) + 1 };
+  }
+  if (type === 'VP8 ' && length >= 10 && (bytes[20] & 1) === 0 &&
+      bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+    return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff };
+  }
+  return null;
+}
+
+const sourceDimensions = {
+  'image/png': pngSize,
+  'image/jpeg': jpegSize,
+  'image/webp': webpSize,
+};
 
 function allowedSize(size) {
   return size && size.width > 0 && size.height > 0 && size.width <= 4096 &&
@@ -118,13 +151,13 @@ async function runChrome(page, directory) {
   throw new Error('Chrome or Chromium is required to render. Set MEME_LAB_CHROMIUM_PATH to its executable.');
 }
 
-export async function renderCaptionPng(input) {
-  if (!['image/png', 'image/jpeg'].includes(input.source_mime)) throw new Error('Supply a PNG or JPEG.');
+export async function renderCaptionPng(input, { byteLimit = maxInputBytes } = {}) {
+  if (!rasterMimeTypes.includes(input.source_mime)) throw new Error('Supply a PNG, JPEG, or WebP.');
   const bytes = Buffer.from(input.source_base64, 'base64');
-  if (bytes.length > maxSourceBytes || bytes.toString('base64') !== input.source_base64) {
-    throw new Error('Supply a base64 PNG or JPEG of at most 4 MB.');
+  if (bytes.length > byteLimit || bytes.toString('base64') !== input.source_base64) {
+    throw new Error('Supply a base64 image within the source size limit.');
   }
-  const size = input.source_mime === 'image/png' ? pngSize(bytes) : jpegSize(bytes);
+  const size = sourceDimensions[input.source_mime](bytes);
   if (!allowedSize(size)) throw new Error('Supply a valid image up to 4096 pixels per side and 12 million pixels.');
 
   const directory = await mkdtemp(join(tmpdir(), 'meme-lab-render-'));

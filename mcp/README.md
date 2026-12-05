@@ -32,15 +32,16 @@ Call again with the same brief and the model's JSON response to validate the
 editable image layers or ranked clip captions. The local server builds and
 validates the draft without sending the brief to a model.
 
-Use `meme_lab_render_caption_png` to render `draft.layers` from the caption
-tool or your edited layers onto PNG or JPEG bytes that you supply as
-base64. Source images can be up to 4 MB, 4096 pixels per side, and 12
-million pixels total. Pass `draft.expected_aspect` when you use an
-inspected template. The result is a PNG up to 8 MB at the decoded
-source dimensions. Artwork
-and caption text stay on this machine. The renderer uses Chrome or
-Chromium with a temporary browser profile and removes the working files
-after rendering. On a machine where Chrome is installed in a different
+Use `meme_lab_render_caption_png` to render `draft.layers` or your edits
+using a gallery `reference_id` or PNG, JPEG, or static WebP bytes as
+base64. Gallery mode fetches only the same first-party source image that
+Studio opens and returns the canonical reference and its reuse rights.
+Captions and user-supplied image bytes stay local. The gallery image limit
+is 6 MiB and the supplied-byte limit is 4 MB. Both accept up to 4096
+pixels per side and 12 million pixels total. Pass `draft.expected_aspect`
+for a prepared layout. The result is a PNG up to 8 MB at the decoded
+source dimensions. Chrome or Chromium uses a temporary browser profile
+and the renderer removes the working files afterwards. On a machine where Chrome is installed in a different
 place, set `MEME_LAB_CHROMIUM_PATH` to the executable.
 
 Use `meme_lab_render_caption_clip` with a reaction clip ID from the catalogue,
