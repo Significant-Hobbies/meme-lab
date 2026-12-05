@@ -16,6 +16,21 @@ import { readGalleryImage } from './gallery-image.mjs';
 const entrypoint = fileURLToPath(new URL('./index.mjs', import.meta.url));
 const pngFixture = "iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAYAAAC3kr3rAAABTUlEQVR4nO3ToREAIBDAMPYf7xeCBbhaEBHxNV0zs4G79ToAfmYQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFgEAgGgWAQCAaBYBAIBoFwABE7K71WU6spAAAAAElFTkSuQmCC";
 
+test('hosted matching and feedback are advertised only after startup opt-in', async (t) => {
+  const client = new Client({ name: 'meme-lab-hosted-opt-in-test', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [entrypoint, '--hosted-picker'], cwd: tmpdir(),
+  }));
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 12);
+  const hosted = tools.filter(({ name }) =>
+    ['meme_lab_rank_references_online', 'meme_lab_rate_online_match'].includes(name));
+  assert.equal(hosted.length, 2);
+  assert(hosted.every(({ annotations }) => annotations.readOnlyHint === false && annotations.openWorldHint === true));
+  assert(tools.some(({ name }) => name === 'meme_lab_select_references_locally'));
+});
+
 test('Meme Lab serves filtered pages, aliases and provenance over stdio', async (t) => {
   const client = new Client({ name: 'meme-lab-test', version: '1' });
   t.after(() => client.close());

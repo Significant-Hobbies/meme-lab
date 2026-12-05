@@ -53,6 +53,23 @@ result contains a private local file link, its size and checksum, and the
 reference's reuse rights. Move the file out of the temporary folder if you
 want to keep it. Clip recording takes roughly the clip's playback time.
 
+## Hosted web picker
+
+Add `--hosted-picker` to the arguments of the same local MCP launcher to
+enable `meme_lab_rank_references_online` and `meme_lab_rate_online_match`.
+Restart the connection after changing its arguments. Both tools are absent by
+default. Existing local keyword matching and caption tools are unchanged.
+
+Use hosted matching when you choose to send a comment to Meme Lab and its
+configured AI service. Meme Lab retains the comment and returned candidates
+for 30 days, as described on the [website privacy page](https://memes.significanthobbies.com/privacy).
+The tool uses the same first-party web endpoint, including its budget limits,
+fallbacks, and abstentions. It does not retry uncertain requests. Feedback
+requires a candidate from a feedback-enabled result returned in the current
+connection session and uses the existing landed or missed action.
+
+## Run the local server
+
 Use Node.js 22 or newer. Install the pinned workspace dependencies with
 `pnpm install --frozen-lockfile`, then configure the MCP client's command as
 `node /absolute/path/to/meme-lab/mcp/index.mjs`. The server uses standard input
