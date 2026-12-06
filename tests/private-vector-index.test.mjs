@@ -85,8 +85,10 @@ test('concurrent cold requests do not await or reuse another request’s D1 oper
 });
 
 test('missing search backend cannot reserve budget or call embeddings', async () => {
-  const env = {FREE_AI:{run(){assert.fail('embedding without search');}}};
-  await assert.rejects(retrieveCandidates(env,'example',3,null), /index binding is unavailable/);
+  const budget = {idFromName(){assert.fail('unnecessary reservation');}};
+  const env = {NEURON_BUDGET:budget,FREE_AI:{run(){assert.fail('embedding without search');}}};
+  await assert.rejects(retrieveCandidates(env,'example',3,null), BudgetUnavailableError);
+  await assert.rejects(retrieveCandidates({NEURON_BUDGET:budget,MEME_INDEX:{query(){}}},'example',3,null), /gateway binding is unavailable/);
 });
 
 test('release check rejects invalid shape, revision and changed catalogue', async () => {

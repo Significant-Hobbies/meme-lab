@@ -1,6 +1,6 @@
 import {retrievalCatalogue as catalogue} from './catalogue.mjs';
 import {reciprocalRankFuse} from './rank-fusion.mjs';
-import {reserveRetrievalBudget} from './ai-budget.mjs';
+import {BudgetUnavailableError, reserveRetrievalBudget} from './ai-budget.mjs';
 
 import {getPrivateIndex} from './private-vector-index.mjs';
 import privateVectorRelease from './private-vector-release.json' with {type:'json'};
@@ -63,7 +63,7 @@ async function retrieveViewPair(index,vector,topK,filter={}) {
 export async function retrieveCandidates(env,comment,topK=30,release=privateVectorRelease) {
   const privateIndex=await getPrivateIndex(env.DB,release);
   const index=privateIndex??env.MEME_INDEX;
-  if (typeof index?.query !== 'function') throw new Error('Search index binding is unavailable.');
+  if (typeof index?.query !== 'function') throw new BudgetUnavailableError('binding_missing');
   if(!env.FREE_AI||typeof env.FREE_AI.run!=='function') throw new Error('Free AI gateway binding is unavailable.');
   if (!privateIndex) await reserveRetrievalBudget(env);
   const embedded=await env.FREE_AI.run('meme-lab',EMBEDDING_MODEL,{text:[comment],pooling:'cls'});

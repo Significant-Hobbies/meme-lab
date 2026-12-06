@@ -12,8 +12,9 @@ const remote = process.argv.includes('--remote'), local = process.argv.includes(
 if (!path || !database || remote === local || !/^[a-zA-Z0-9_-]+$/.test(database))
   throw Error('Specify --manifest=<release.json>, --database=<binding>, and exactly one of --local or --remote.');
 const manifest = JSON.parse(await readFile(path));
+const records = await expectedRows();
+validateCatalogueRelease(manifest, records);
 const {revision,...descriptor} = manifest;
-validateCatalogueRelease(manifest, await expectedRows());
 const root = fileURLToPath(new URL('..',import.meta.url));
 for (const [ordinal,expected] of descriptor.pages.entries()) {
   const selection = "SELECT metadata,payload FROM private_vector_pages WHERE revision='" + revision + "' AND ordinal=" + ordinal;
