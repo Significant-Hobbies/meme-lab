@@ -6,7 +6,7 @@ import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
-import {expectedRows, catalogueDigest} from './private-vector-catalogue.mjs';
+import {expectedRows, catalogueDigest, validateCatalogueRelease} from './private-vector-catalogue.mjs';
 import {DIMENSIONS, PAGE_ROWS, pageHash} from '../worker/src/private-vector-index.mjs';
 import privateVectorRelease from '../worker/src/private-vector-release.json' with {type:'json'};
 
@@ -46,8 +46,7 @@ const catalogueHash = catalogueDigest(expected);
 if (process.argv.includes('--catalogue-digest')) {
   console.log(catalogueHash);
 } else if (process.argv.includes('--check-release')) {
-  if (privateVectorRelease && privateVectorRelease.catalogue !== catalogueHash)
-    throw Error('Published vector release needs a catalogue refresh.');
+  if (privateVectorRelease !== null) validateCatalogueRelease(privateVectorRelease, expected);
 } else {
   const input = arg('source'), out = arg('out');
   if (arg('source-catalogue') !== catalogueHash)

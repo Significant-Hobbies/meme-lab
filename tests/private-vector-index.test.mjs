@@ -83,3 +83,43 @@ test('concurrent cold requests do not await or reuse another request’s D1 oper
   assert.ok(await first);
   assert.strictEqual(await getPrivateIndex(db,manifest),await first);
 });
+
+test('missing search backend cannot reserve budget or call embeddings', async () => {
+  const env = {FREE_AI:{run(){assert.fail('embedding without search');}}};
+  await assert.rejects(retrieveCandidates(env,'example',3,null), /index binding is unavailable/);
+});
+
+test('release check rejects invalid shape, revision and changed catalogue', async () => {
+  const {createHash} = await import('node:crypto');
+  const {validateCatalogueRelease, catalogueDigest} = await import('../scripts/private-vector-catalogue.mjs');
+  const rows = new Map([['a',{id:'a'}]]);
+  const descriptor = {model:'@cf/baai/bge-base-en-v1.5',pooling:'cls',catalogue:catalogueDigest(rows),count:1,pages:['0'.repeat(64)]};
+  const revision = createHash('sha256').update(JSON.stringify(descriptor)).digest('hex');
+  const release = {revision,...descriptor};
+  validateCatalogueRelease(release,rows);
+  assert.throws(()=>validateCatalogueRelease({...release,pages:[]},rows), /Invalid private/);
+  assert.throws(()=>validateCatalogueRelease({...release,revision:'1'.repeat(64)},rows), /revision/);
+  assert.throws(()=>validateCatalogueRelease(release,new Map()), /Stale/);
+});
+
+test('search reads consecutive batches and includes the last partial page', async () => {
+  const pages = [];
+  for (let ordinal = 0; ordinal < 5; ordinal++) {
+    const count = ordinal === 4 ? 1 : 256;
+    const rows = Array.from({length:count}, (_,i)=>['id-'+ordinal+'-'+i,{view:'meaning'}]);
+    const matrix = new Float32Array(count * DIMENSIONS);
+    for (let i=0; i<count; i++) matrix[i * DIMENSIONS + (ordinal === 4 ? 0 : 1)] = 1;
+    pages.push({ordinal, metadata:JSON.stringify(rows), payload:Buffer.from(matrix.buffer).toString('base64')});
+  }
+  const {manifest,input} = await fixture();
+  manifest.count = 1025;
+  manifest.pages = await Promise.all(pages.map(p=>pageHash(p.metadata,p.payload)));
+  const reads = [];
+  const db = {prepare:()=>({bind:(_revision,start,end)=>({all:async()=>{
+    reads.push([start,end]);
+    return {results:pages.slice(start,end)};
+  }})})};
+  const index = await getPrivateIndex(db,manifest);
+  assert.deepEqual(reads,[[0,4],[4,5]]);
+  assert.equal((await index.query(input,{topK:1})).matches[0].id,'id-4-0');
+});

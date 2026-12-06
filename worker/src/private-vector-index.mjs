@@ -12,7 +12,7 @@ export async function pageHash(metadata, payload) {
   return Array.from(digest, byte => byte.toString(16).padStart(2,'0')).join('');
 }
 
-function readManifest(manifest) {
+export function validateManifest(manifest) {
   const digest = /^[a-f0-9]{64}$/;
   if (manifest?.model !== '@cf/baai/bge-base-en-v1.5' || manifest.pooling !== 'cls' || !digest.test(manifest.catalogue) ||
       !digest.test(manifest.revision) || !Array.isArray(manifest.pages) ||
@@ -23,7 +23,7 @@ function readManifest(manifest) {
 }
 
 async function loadIndex(db, manifest) {
-  readManifest(manifest);
+  validateManifest(manifest);
   const {count, revision, pages} = manifest;
   const vectors = new Float32Array(count * DIMENSIONS);
   const norms = new Float64Array(count);
@@ -74,6 +74,7 @@ export async function getPrivateIndex(db, manifest) {
     state.index = await loadIndex(db, manifest);
     return state.index;
   } catch {
+    console.warn('Private vector release unavailable; using guarded fallback.');
     state.retryAfter = Date.now() + RETRY_MS;
     return null;
   } finally {

@@ -1,3 +1,4 @@
+import {validateManifest} from '../worker/src/private-vector-index.mjs';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {hostedVectorId, semanticText, exampleText} from '../src/catalogue-index.mjs';
@@ -17,3 +18,12 @@ export async function expectedRows() {
 }
 
 export const catalogueDigest = expected => createHash('sha256').update(JSON.stringify([...expected])).digest('hex');
+
+export function validateCatalogueRelease(manifest, records) {
+  validateManifest(manifest);
+  const {revision, ...descriptor} = manifest;
+  if (revision !== createHash('sha256').update(JSON.stringify(descriptor)).digest('hex'))
+    throw Error('Invalid release revision.');
+  if (records.size !== descriptor.count || catalogueDigest(records) !== descriptor.catalogue)
+    throw Error('Stale catalogue manifest.');
+}
