@@ -23,7 +23,7 @@ add server and browser events together as people or confirmations. Missing or
 blocked client logs leave delivery/outcomes unknown. A natural cohort and an
 evidence-led product decision still have to accrue after release.
 
-The hourly GitHub production picker check also sends `production.probe.passed`
+The daily GitHub production picker check (08:17 UTC, also available on demand) also sends `production.probe.passed`
 or error-level `production.probe.failed` to the same App Health app. Reporting
 covers an unreachable public site as well as HTTP 200 degradation. Events are
 marked `synthetic:true` and contain only fixed case names, statuses, durations,
