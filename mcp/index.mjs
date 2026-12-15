@@ -9,9 +9,11 @@ import { validateComposition } from '../worker/src/caption-core.mjs';
 import { prepareCaptionDraft } from './caption-prompt.mjs';
 import { maxPageSize, readCatalogue } from './catalogue.mjs';
 import { readGalleryImage } from './gallery-image.mjs';
+import { registerHostedPicker } from './hosted-picker.mjs';
 import { renderCaptionClip } from './render-clip.mjs';
 import { maxGalleryImageBytes, renderCaptionPng, renderPngInput } from './render-png.mjs';
 
+const hostedPicker = process.argv.slice(2).includes('--hosted-picker');
 const catalogue = await readCatalogue();
 const server = new McpServer({
   name: 'meme-lab-catalogue',
@@ -270,5 +272,7 @@ server.registerTool('meme_lab_validate_selection_response', {
     return unavailable(message);
   }
 });
+
+if (hostedPicker) registerHostedPicker(server);
 
 await server.connect(new StdioServerTransport());
