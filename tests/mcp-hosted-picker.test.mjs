@@ -161,3 +161,13 @@ test('blocks overlapping ranking and does not call the service for already-cance
   assert.equal((await pending).isError, true);
   assert.equal(requests, 1);
 });
+
+test('hosted picker accepts JSON media types regardless of case or parameter spacing', async () => {
+  const fixture = workerFixture();
+  const { call } = toolSession(async (...args) => {
+    const response = await fixture.fetchImpl(...args);
+    response.headers.set('content-type', 'Application/JSON ; charset=utf-8');
+    return response;
+  });
+  assert.equal((await call(rank, { comment: sample })).structuredContent?.decision, 'meme');
+});

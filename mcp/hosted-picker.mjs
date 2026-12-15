@@ -47,7 +47,7 @@ async function postJson(fetchImpl, path, body, signal) {
     redirect: 'error',
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(40_000)]) : AbortSignal.timeout(40_000),
   });
-  if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/json'
+  if (!response.ok || response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
     || Number(response.headers.get('content-length')) > responseLimit || !response.body) {
     await response.body?.cancel().catch(() => {});
     if (response.status === 429) throw failure('Meme Lab is rate limiting requests. Try again later.');
