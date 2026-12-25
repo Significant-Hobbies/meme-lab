@@ -47,3 +47,33 @@ test('missing or throwing diagnostics never interrupt the user workflow',()=>{
   assert.equal(reportRecommendationOutcome('shown',recommendation,null,{log:null}),false);
   assert.doesNotThrow(()=>reportRecommendationOutcome('shown',recommendation,null,{log:()=>{throw new Error('offline');}}));
 });
+
+test('named outcomes send one fixed name only after a result or saved feedback',()=>{
+  const sent=[];
+  const options={analytics:{track:(...args)=>sent.push(args)},log:null};
+  const candidate=recommendation.candidates[0];
+  reportRecommendationOutcome('shown',recommendation,candidate,options);
+  reportRecommendationOutcome('feedback_saved',recommendation,candidate,{...options,verdict:'landed'});
+  assert.deepEqual(sent,[['recommendation.result_shown'],['recommendation.feedback_saved']]);
+});
+
+test('do not count no-match, malformed, diagnostic-only or marked test traffic as successful use',()=>{
+  const sent=[];
+  const options={analytics:{track:(...args)=>sent.push(args)},log:()=>{}};
+  const candidate=recommendation.candidates[0];
+  reportRecommendationOutcome('shown',{...recommendation,decision:'none',candidates:[]},null,options);
+  reportRecommendationOutcome('shown',{...recommendation,request_id:'invalid'},candidate,options);
+  reportRecommendationOutcome('export_failed',recommendation,candidate,options);
+  for(const search of ['?fleet_qa=1','?fleet_internal=1','?fleet_qa=0&fleet_qa=1']) {
+    reportRecommendationOutcome('shown',recommendation,candidate,{...options,search});
+    reportRecommendationOutcome('feedback_saved',recommendation,candidate,{...options,search,verdict:'missed'});
+  }
+  assert.deepEqual(sent,[]);
+});
+
+test('a broken tracker does not suppress the outcome log',()=>{
+  const logs=[];
+  const options={analytics:{track(){throw new Error('offline');}},log:name=>logs.push(name)};
+  assert.equal(reportRecommendationOutcome('shown',recommendation,recommendation.candidates[0],options),true);
+  assert.deepEqual(logs,['recommendation.shown']);
+});

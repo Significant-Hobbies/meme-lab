@@ -7,15 +7,35 @@
   tracker.dataset.key = 'ahk_pub_d7493f9ad93c88fa8e6920775f312d1e6a155b23735c2593ced3df086a009a2f';
   tracker.dataset.project = 'app-import-61cfd55345d74a13bffe7db94c72ef59deb90cc945dd1b58ed4e588b6b8ee012';
   tracker.dataset.identity = 'session';
-  document.head.append(tracker);
+  // The SDK loads asynchronously. Retain only fixed names, never form values or IDs.
+  const names = new Set(['paired_run_started', 'feedback_choice_clicked', 'recommendation.result_shown', 'recommendation.feedback_saved']);
+  const query = new URLSearchParams(location.search);
+  const excluded = ['fleet_qa', 'fleet_internal'].some(flag => query.getAll(flag).includes('1'));
+  let pending = [];
+  function track(name) {
+    if (excluded || !names.has(name)) return;
+    if (pending) {
+      if (pending.length < 12) pending.push(name);
+      return;
+    }
+    try { globalThis.appHealth?.track?.(name); } catch { /* Optional analytics. */ }
+  }
+  globalThis.memeEngagement = {track};
+  tracker.onload = () => {
+    const queued = pending;
+    pending = null;
+    queued?.forEach(track);
+  };
+  tracker.onerror = () => { pending = null; };
+  if (!excluded) document.head.append(tracker);
 
   document.addEventListener('submit', (event) => {
-    if (event.target?.id === 'meme-form') window.appHealth?.track('paired_run_started');
+    if (event.target?.id === 'meme-form') track('paired_run_started');
   }, true);
 
   document.addEventListener('click', (event) => {
     if (event.target instanceof Element && event.target.closest('#feedback [data-verdict]')) {
-      window.appHealth?.track('feedback_choice_clicked');
+      track('feedback_choice_clicked');
     }
   }, true);
 

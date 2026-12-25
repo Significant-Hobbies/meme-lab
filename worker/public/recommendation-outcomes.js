@@ -3,7 +3,7 @@ const modes=new Set(['general','perspective','general_fallback','retrieval_fallb
 
 export function recommendationTrafficClass(search='') {
   const params=new URLSearchParams(search);
-  return params.get('fleet_qa')==='1'?'qa':params.get('fleet_internal')==='1'?'internal':'unclassified';
+  return params.getAll('fleet_qa').includes('1')?'qa':params.getAll('fleet_internal').includes('1')?'internal':'unclassified';
 }
 
 export function recommendationOutcomeProps(recommendation,candidate,{search='',verdict,durationMs}={}) {
@@ -23,10 +23,18 @@ export function recommendationOutcomeProps(recommendation,candidate,{search='',v
   return props;
 }
 
-export function reportRecommendationOutcome(event,recommendation,candidate,{search=globalThis.location?.search??'',log=globalThis.appHealthLog,verdict,durationMs}={}) {
-  if(!events.has(event)||typeof log!=='function')return false;
+export function reportRecommendationOutcome(event,recommendation,candidate,{search=globalThis.location?.search??'',log=globalThis.appHealthLog,analytics=globalThis.memeEngagement??globalThis.appHealth,verdict,durationMs}={}) {
+  if(!events.has(event))return false;
   const props=recommendationOutcomeProps(recommendation,candidate,{search,verdict,durationMs});
   if(!props)return false;
+  // The analytics stream gets a fixed name only, never the diagnostic join or content.
+  if(props.traffic_class==='unclassified'&&props.decision==='meme'&&props.candidate_count>0&&candidate) {
+    try {
+      if(event==='shown')analytics?.track?.('recommendation.result_shown');
+      if(event==='feedback_saved'&&props.verdict)analytics?.track?.('recommendation.feedback_saved');
+    } catch { /* Analytics cannot suppress the independent diagnostic log. */ }
+  }
+  if(typeof log!=='function')return false;
   try {
     log(`recommendation.${event}`,{level:event==='export_failed'||event==='degraded'?'warn':'info',title:'Meme recommendation outcome',props});
     return true;
