@@ -52,7 +52,7 @@ test('built home retains the composer contract and Worker markdown negotiation',
   assert.deepEqual(paths, ['/']);
 });
 
-function mountEngagement(origin, studioFooter = false, compactFooter = false) {
+function mountEngagement(origin, studioFooter = false, compactFooter = false, search = "") {
   const created = [];
   const listeners = [];
   const document = {
@@ -66,14 +66,15 @@ function mountEngagement(origin, studioFooter = false, compactFooter = false) {
     },
     querySelector(selector) { return studioFooter && selector.includes('[data-subscribe]') ? {} : null; },
     addEventListener(...args) { listeners.push(args); },
-    head: {append() {}},
+    head: {append(element) { element.isConnected = true; }},
     body: {
       append(element) { element.isConnected = true; },
       hasAttribute(name) { return compactFooter && name === 'data-compact-footer'; },
     },
   };
-  runInNewContext(engagementSource, {location: {origin}, document});
-  return {created, listeners};
+  const browser = {location: {origin, search}, document, URLSearchParams};
+  runInNewContext(engagementSource, browser);
+  return {created, listeners, browser};
 }
 
 test('newsletter uses the light theme on the public origin', () => {
@@ -114,4 +115,38 @@ test('preview and foreign origins do not mount telemetry or newsletter capture',
     assert.equal(created.length, 0, origin);
     assert.equal(listeners.length, 0, origin);
   }
+});
+
+test('Meme Lab queues early interactions only until tracker load, never requests a flush', () => {
+  const {created, listeners, browser} = mountEngagement('https://memes.significanthobbies.com');
+  assert.equal(created[0].isConnected, true);
+  const submit = listeners.find(([type]) => type === 'submit')[1];
+  submit({target: {id: 'meme-form'}});
+  browser.memeEngagement.track('recommendation.result_shown');
+  const sent = [];
+  browser.appHealth = {track: (...args) => sent.push(args)};
+  created[0].onload();
+  created[0].onload();
+  browser.memeEngagement.track('recommendation.feedback_saved');
+  assert.deepEqual(sent, [['paired_run_started'], ['recommendation.result_shown'], ['recommendation.feedback_saved']]);
+});
+
+test('Meme Lab drops pending events on load error and excludes marked QA from action counts', () => {
+  for (const search of ['?fleet_qa=1', '?fleet_internal=1', '?fleet_qa=0&fleet_qa=1']) {
+    const {created, listeners, browser} = mountEngagement('https://memes.significanthobbies.com', false, false, search);
+    assert.equal(created[0].isConnected, false);
+    const sent = [];
+    listeners.find(([name]) => name === 'submit')[1]({target: {id: 'meme-form'}});
+    browser.appHealth = {track: name => sent.push(name)};
+    created[0].onload();
+    browser.memeEngagement.track('recommendation.result_shown');
+    assert.deepEqual(sent, []);
+  }
+  const {created, browser} = mountEngagement('https://memes.significanthobbies.com');
+  for (let i = 0; i < 30; ++i) browser.memeEngagement.track('paired_run_started');
+  created[0].onerror();
+  const sent = [];
+  browser.appHealth = {track: name => sent.push(name)};
+  created[0].onload();
+  assert.deepEqual(sent, []);
 });

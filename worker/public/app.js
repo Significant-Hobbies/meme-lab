@@ -202,7 +202,7 @@ for(const button of document.querySelectorAll('[data-verdict]')) button.addEvent
     const response=await fetch('/api/feedback',{method:'POST',headers:{'Content-Type':'application/json','X-Fleet-Traffic':recommendationTrafficClass(location.search)},body:JSON.stringify({request_id:recommendation.request_id,verdict,candidate_id:candidate.id})});
     const data=await response.json();
     if(!response.ok) throw new Error(data.error||'Could not save feedback.');
-    reportRecommendationOutcome('feedback_saved',recommendation,candidate,{verdict});
+    if(data?.saved===true&&data.verdict===verdict)reportRecommendationOutcome('feedback_saved',recommendation,candidate,{verdict});
     button.setAttribute('aria-pressed','true');
     $('#feedback-status').textContent='Saved. Thank you.';
   } catch(error) {
