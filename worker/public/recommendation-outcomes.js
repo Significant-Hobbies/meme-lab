@@ -28,7 +28,7 @@ export function reportRecommendationOutcome(event,recommendation,candidate,{sear
   const props=recommendationOutcomeProps(recommendation,candidate,{search,verdict,durationMs});
   if(!props)return false;
   // The analytics stream gets a fixed name only, never the diagnostic join or content.
-  if(props.traffic_class==='unclassified'&&props.decision==='meme'&&props.candidate_count>0&&candidate) {
+  if(globalThis.navigator?.webdriver!==true&&props.traffic_class==='unclassified'&&props.decision==='meme'&&props.candidate_count>0&&candidate) {
     try {
       if(event==='shown')analytics?.track?.('recommendation.result_shown');
       if(event==='feedback_saved'&&props.verdict)analytics?.track?.('recommendation.feedback_saved');

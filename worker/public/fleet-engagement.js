@@ -10,7 +10,7 @@
   // The SDK loads asynchronously. Retain only fixed names, never form values or IDs.
   const names = new Set(['paired_run_started', 'feedback_choice_clicked', 'recommendation.result_shown', 'recommendation.feedback_saved']);
   const query = new URLSearchParams(location.search);
-  const excluded = ['fleet_qa', 'fleet_internal'].some(flag => query.getAll(flag).includes('1'));
+  const excluded = globalThis.navigator?.webdriver === true || ['fleet_qa', 'fleet_internal'].some(flag => query.getAll(flag).includes('1'));
   let pending = [];
   function track(name) {
     if (excluded || !names.has(name)) return;
