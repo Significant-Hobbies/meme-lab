@@ -77,3 +77,19 @@ test('a broken tracker does not suppress the outcome log',()=>{
   assert.equal(reportRecommendationOutcome('shown',recommendation,recommendation.candidates[0],options),true);
   assert.deepEqual(logs,['recommendation.shown']);
 });
+
+test('WebDriver excludes both primary events even without the engagement wrapper, preserving diagnostic counts',t=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  t.after(()=>{
+    if(previous)Object.defineProperty(globalThis,'navigator',previous);
+    else delete globalThis.navigator;
+  });
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{webdriver:true}});
+  const logs=[],sent=[];
+  const options={analytics:{track:name=>sent.push(name)},log:name=>logs.push(name),verdict:'landed'};
+  for(const event of ['shown','feedback_saved']) {
+    assert.equal(reportRecommendationOutcome(event,recommendation,recommendation.candidates[0],options),true);
+  }
+  assert.deepEqual(sent,[]);
+  assert.deepEqual(logs,['recommendation.shown','recommendation.feedback_saved']);
+});

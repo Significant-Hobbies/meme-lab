@@ -52,7 +52,7 @@ test('built home retains the composer contract and Worker markdown negotiation',
   assert.deepEqual(paths, ['/']);
 });
 
-function mountEngagement(origin, studioFooter = false, compactFooter = false, search = "") {
+function mountEngagement(origin, studioFooter = false, compactFooter = false, search = "", webdriver = false) {
   const created = [];
   const listeners = [];
   const document = {
@@ -72,7 +72,7 @@ function mountEngagement(origin, studioFooter = false, compactFooter = false, se
       hasAttribute(name) { return compactFooter && name === 'data-compact-footer'; },
     },
   };
-  const browser = {location: {origin, search}, document, URLSearchParams};
+  const browser = {navigator: {webdriver}, location: {origin, search}, document, URLSearchParams};
   runInNewContext(engagementSource, browser);
   return {created, listeners, browser};
 }
@@ -132,14 +132,15 @@ test('Meme Lab queues early interactions only until tracker load, never requests
 });
 
 test('Meme Lab drops pending events on load error and excludes marked QA from action counts', () => {
-  for (const search of ['?fleet_qa=1', '?fleet_internal=1', '?fleet_qa=0&fleet_qa=1']) {
-    const {created, listeners, browser} = mountEngagement('https://memes.significanthobbies.com', false, false, search);
+  for (const [search, webdriver] of [['?fleet_qa=1'], ['?fleet_internal=1'], ['?fleet_qa=0&fleet_qa=1'], ['', true]]) {
+    const {created, listeners, browser} = mountEngagement('https://memes.significanthobbies.com', false, false, search, webdriver);
     assert.equal(created[0].isConnected, false);
     const sent = [];
     listeners.find(([name]) => name === 'submit')[1]({target: {id: 'meme-form'}});
     browser.appHealth = {track: name => sent.push(name)};
     created[0].onload();
     browser.memeEngagement.track('recommendation.result_shown');
+    browser.memeEngagement.track('recommendation.feedback_saved');
     assert.deepEqual(sent, []);
   }
   const {created, browser} = mountEngagement('https://memes.significanthobbies.com');
