@@ -11,7 +11,15 @@
   function id() {
     return crypto.randomUUID();
   }
+  // Same project preference as fleet-engagement.js, even before the SDK loads.
+  var ignoreKey = 'h:app-import-61cfd55345d74a13bffe7db94c72ef59deb90cc945dd1b58ed4e588b6b8ee012:ignore';
   function send(event, o) {
+    if (window.appHealth?.isIgnored?.()) return;
+    try {
+      if (window.localStorage?.getItem(ignoreKey) === '1') return;
+    } catch {
+      // The SDK still honors the in-memory preference when storage is blocked.
+    }
     o = o || {};
     var props = {},
       src = o.props || {};
