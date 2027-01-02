@@ -6,6 +6,16 @@ returns at most 20 references at a time. Use the returned offset for the next
 page. Reference lookup resolves aliases and includes available provenance and
 rights information. A source-preview entry has no established reuse rights.
 
+Discovery groups local reads into three tools. Supply one named argument object,
+such as `{"name":"meme_lab_browse","arguments":{"search":{"limit":5}}}`.
+
+- `meme_lab_browse` accepts `filters`, `search` or `reference`.
+- `meme_lab_prepare_caption` accepts `layout` or `draft`.
+- `meme_lab_select` accepts `local`, `prompt` or `validate`.
+
+The individual names below still work for existing callers. PNG and clip
+rendering remain separate, as do both opt-in online tools.
+
 For an inspected Studio template, `meme_lab_prepare_caption_layout` lists the
 caption roles and limits. Supply text for each editable role to get a draft
 using the Studio's placement rules. The result includes the public reference
