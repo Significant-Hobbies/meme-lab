@@ -13,7 +13,8 @@ such as `{"name":"meme_lab_browse","arguments":{"search":{"limit":5}}}`.
 - `meme_lab_prepare_caption` accepts `layout` or `draft`.
 - `meme_lab_select` accepts `local`, `prompt` or `validate`.
 
-The individual names below still work for existing callers. PNG and clip
+The server still accepts individual operation names. Clients enforcing their
+current tool list should switch to the grouped calls. PNG and clip
 rendering remain separate, as do both opt-in online tools.
 
 For an inspected Studio template, `meme_lab_prepare_caption_layout` lists the

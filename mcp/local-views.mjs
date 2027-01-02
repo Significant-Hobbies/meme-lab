@@ -31,12 +31,15 @@ function groupedTools(tools) {
   const grouped = [];
   for (const [name, { description, options }] of views) {
     const properties = {};
+    let dialect;
     for (const [key, target] of Object.entries(options)) {
       const tool = remaining.get(target);
       if (tool?.annotations?.readOnlyHint !== true || tool.annotations.openWorldHint !== false) {
         throw new Error('Only registered local reads can share a catalogue tool.');
       }
-      properties[key] = { ...tool.inputSchema, description: tool.description };
+      const { $schema, ...nested } = tool.inputSchema;
+      dialect ??= $schema;
+      properties[key] = { ...nested, description: tool.description };
       remaining.delete(target);
     }
     grouped.push({
@@ -44,7 +47,7 @@ function groupedTools(tools) {
       description: description + ' Supply exactly one option with its arguments.',
       annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
-        type: 'object', properties, minProperties: 1, maxProperties: 1, additionalProperties: false,
+        $schema: dialect, type: 'object', properties, minProperties: 1, maxProperties: 1, additionalProperties: false,
       },
     });
   }
@@ -56,6 +59,7 @@ function groupedTools(tools) {
 export class CatalogueTransport extends StdioServerTransport {
   async start() {
     const receive = this.onmessage;
+    if (!receive) throw new Error('Connect the catalogue transport through the MCP server.');
     this.onmessage = (message, extra) => {
       const { method, params, id } = message;
       const view = method === 'tools/call' && views.get(params?.name);
@@ -74,8 +78,16 @@ export class CatalogueTransport extends StdioServerTransport {
     await super.start();
   }
 
-  send(message) {
+  async send(message) {
     if (!Array.isArray(message.result?.tools)) return super.send(message);
-    return super.send({ ...message, result: { ...message.result, tools: groupedTools(message.result.tools) } });
+    let tools;
+    try {
+      tools = groupedTools(message.result.tools);
+    } catch {
+      return super.send({
+        jsonrpc: '2.0', id: message.id, error: { code: -32603, message: 'Invalid local catalogue.' },
+      });
+    }
+    return super.send({ ...message, result: { ...message.result, tools } });
   }
 }

@@ -50,6 +50,11 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
   ]) {
     const { inputSchema } = tools.tools.find((tool) => tool.name === name);
     assert.deepEqual(Object.keys(inputSchema.properties), keys);
+    assert(inputSchema.$schema);
+    for (const property of Object.values(inputSchema.properties)) {
+      assert(!Object.hasOwn(property, '$schema'));
+      assert(!JSON.stringify(property).includes('"$ref"'));
+    }
     assert.equal(inputSchema.additionalProperties, false);
     assert.equal(inputSchema.minProperties, 1);
     assert.equal(inputSchema.maxProperties, 1);
