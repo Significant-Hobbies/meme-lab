@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { CatalogueTransport } from './local-views.mjs';
 import { z } from 'zod';
 import { taxonomy } from '../src/catalogue-model.mjs';
 import {
@@ -275,4 +275,4 @@ server.registerTool('meme_lab_validate_selection_response', {
 
 if (hostedPicker) registerHostedPicker(server);
 
-await server.connect(new StdioServerTransport());
+await server.connect(new CatalogueTransport());

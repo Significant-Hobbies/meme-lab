@@ -23,12 +23,12 @@ test('hosted matching and feedback are advertised only after startup opt-in', as
     command: process.execPath, args: [entrypoint, '--hosted-picker'], cwd: tmpdir(),
   }));
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 12);
+  assert.equal(tools.length, 7);
   const hosted = tools.filter(({ name }) =>
     ['meme_lab_rank_references_online', 'meme_lab_rate_online_match'].includes(name));
   assert.equal(hosted.length, 2);
   assert(hosted.every(({ annotations }) => annotations.readOnlyHint === false && annotations.openWorldHint === true));
-  assert(tools.some(({ name }) => name === 'meme_lab_select_references_locally'));
+  assert(tools.some(({ name }) => name === 'meme_lab_select'));
 });
 
 test('Meme Lab serves filtered pages, aliases and provenance over stdio', async (t) => {
@@ -40,11 +40,29 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
 
   const tools = await client.listTools();
   assert.deepEqual(tools.tools.map(({ name }) => name).sort(), [
-    'meme_lab_export_selection_prompt', 'meme_lab_get_reference', 'meme_lab_list_filters',
-    'meme_lab_prepare_caption_draft', 'meme_lab_prepare_caption_layout', 'meme_lab_render_caption_clip', 'meme_lab_render_caption_png',
-    'meme_lab_search', 'meme_lab_select_references_locally',
-    'meme_lab_validate_selection_response',
+    'meme_lab_browse', 'meme_lab_prepare_caption', 'meme_lab_render_caption_clip',
+    'meme_lab_render_caption_png', 'meme_lab_select',
   ]);
+  for (const [name, keys] of [
+    ['meme_lab_browse', ['filters', 'search', 'reference']],
+    ['meme_lab_prepare_caption', ['layout', 'draft']],
+    ['meme_lab_select', ['local', 'prompt', 'validate']],
+  ]) {
+    const { inputSchema } = tools.tools.find((tool) => tool.name === name);
+    assert.deepEqual(Object.keys(inputSchema.properties), keys);
+    assert(inputSchema.$schema);
+    for (const property of Object.values(inputSchema.properties)) {
+      assert(!Object.hasOwn(property, '$schema'));
+      assert(!JSON.stringify(property).includes('"$ref"'));
+    }
+    assert.equal(inputSchema.additionalProperties, false);
+    assert.equal(inputSchema.minProperties, 1);
+    assert.equal(inputSchema.maxProperties, 1);
+    for (const args of [{}, { [keys[0]]: {}, [keys[1]]: {} }, { [keys[0]]: [] },
+      { constructor: {} }, { meme_lab_rank_references_online: {} }, { meme_lab_render_caption_clip: {} }]) {
+      await assert.rejects(client.callTool({ name, arguments: args }), { code: -32602 });
+    }
+  }
   const clipTool = tools.tools.find(({ name }) => name === 'meme_lab_render_caption_clip');
   assert.deepEqual(clipTool.annotations, {
     readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true,
@@ -66,11 +84,12 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
   assert.match(invalidImage.content[0].text, /valid image/);
 
   const filters = await client.callTool({ name: 'meme_lab_list_filters', arguments: {} });
+  assert.deepEqual(await client.callTool({ name: 'meme_lab_browse', arguments: { filters: {} } }), filters);
   assert(filters.structuredContent.snapshot.reference_count > 3000);
   assert(filters.structuredContent.collections.some(({ id }) => id === 'small-wins'));
 
   const search = async (args) => (await client.callTool({
-    name: 'meme_lab_search', arguments: args,
+    name: 'meme_lab_browse', arguments: { search: args },
   })).structuredContent;
   const inputs = { format: 'gif', reaction: 'celebration', resolution: '720', limit: 1 };
   const first = await search(inputs);
@@ -89,7 +108,7 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
   assert.equal(emptyPage.next_offset, null);
 
   const { structuredContent } = await client.callTool({
-    name: 'meme_lab_get_reference', arguments: { id: 'they-are-the-same-picture' },
+    name: 'meme_lab_browse', arguments: { reference: { id: 'they-are-the-same-picture' } },
   });
   assert.equal(structuredContent.item.id, 'same-picture');
   assert.equal(structuredContent.item.requested_id, 'they-are-the-same-picture');
@@ -106,7 +125,7 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
   assert.match(licensed.structuredContent.item.rights.license_url, /^https:\/\//);
 
   const inspection = await client.callTool({
-    name: 'meme_lab_prepare_caption_layout', arguments: { id: 'drakeposting' },
+    name: 'meme_lab_prepare_caption', arguments: { layout: { id: 'drakeposting' } },
   });
   assert.equal(inspection.structuredContent.reference.id, 'drake-preference');
   assert.equal(inspection.structuredContent.reference.requested_id, 'drakeposting');
@@ -139,14 +158,14 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
     style: 'dry',
     recent_ids: ['waiting-skeleton', 'waiting-skeleton'],
   };
-  const prompt = await client.callTool({ name: 'meme_lab_export_selection_prompt', arguments: promptArgs });
+  const prompt = await client.callTool({ name: 'meme_lab_select', arguments: { prompt: promptArgs } });
   assert.equal(prompt.isError ?? false, false);
   assert.deepEqual(prompt.structuredContent, exportSelectionPrompt(promptArgs));
   assert.deepEqual(JSON.parse(prompt.content[0].text), prompt.structuredContent);
   assert.equal(prompt.structuredContent.schema.properties.candidates.items.properties.id.enum.length, 30);
 
   const localArgs = { context: 'Waiting skeleton, still stuck in a long queue.' };
-  const local = await client.callTool({ name: 'meme_lab_select_references_locally', arguments: localArgs });
+  const local = await client.callTool({ name: 'meme_lab_select', arguments: { local: localArgs } });
   const localResult = local.structuredContent;
   assert.equal(localResult.method, 'lexical-baseline');
   assert.deepEqual(localResult.selection, lexicalSelect(validateRequest(localArgs)));
@@ -164,8 +183,8 @@ test('Meme Lab serves filtered pages, aliases and provenance over stdio', async 
     none_reason: '',
   };
   const supplied = await client.callTool({
-    name: 'meme_lab_validate_selection_response',
-    arguments: { ...input, response: '```json\n' + JSON.stringify(selected) + '\n```' },
+    name: 'meme_lab_select',
+    arguments: { validate: { ...input, response: '```json\n' + JSON.stringify(selected) + '\n```' } },
   });
   assert.equal(supplied.isError ?? false, false);
   assert.equal(supplied.structuredContent.method, 'supplied-response');
@@ -234,6 +253,7 @@ test('prepares and validates the same image and clip caption drafts as the web S
     tone: 'deadpan', audience: 'Developers', perspective: 'self',
   };
   const image = await call(imageInput);
+  assert.deepEqual(await client.callTool({ name: 'meme_lab_prepare_caption', arguments: { draft: imageInput } }), image);
   assert.equal(image.isError, undefined, image.content[0].text);
   assert.equal(image.structuredContent.reference.id, 'drake-preference');
   assert.equal(image.structuredContent.grounding, 'template');
